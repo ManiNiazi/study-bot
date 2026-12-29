@@ -20,7 +20,8 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "study_bot.db
 ADMIN_ID = 8165561855
 pending = {}  # user_id -> list of (kind, file_id, text, caption)
 batch_mode = set()  # user_ids currently collecting a batch (خوشه‌ای)
-albums = {}  # media_group_id -> {"user_id":..., "chat_id":..., "timer":...}
+albums = {}
+admin_state = {}  # admin user_id -> waiting action  # media_group_id -> {"user_id":..., "chat_id":..., "timer":...}
 
 
 def _api_curl(method, params):
@@ -62,6 +63,9 @@ def db():
     conn.execute("""CREATE TABLE IF NOT EXISTS materials (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, course TEXT,
         kind TEXT, file_id TEXT, text TEXT, caption TEXT, created_at TEXT)""")
+    conn.execute("CREATE TABLE IF NOT EXISTS banned (user_id INTEGER PRIMARY KEY)")
+    conn.execute("""CREATE TABLE IF NOT EXISTS shares (
+        code TEXT PRIMARY KEY, owner_id INTEGER, course TEXT, created_at TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS users (
         user_id INTEGER PRIMARY KEY, name TEXT, username TEXT, first_seen TEXT, last_seen TEXT)""")
     return conn
@@ -78,6 +82,8 @@ def menu(user_id):
     rows = [[{"text": f"📚 {c} ({n})", "callback_data": f"course:{i}"}] for i, (c, n) in enumerate(courses(user_id))]
     rows.append([{"text": "➕ افزودن مطلب جدید", "callback_data": "add"},
                  {"text": "🍇 ارسال خوشه‌ای", "callback_data": "batch"}])
+    rows.append([{"text": "📤 اشتراک درس", "callback_data": "share"},
+                 {"text": "📄 خروجی PDF", "callback_data": "pdf"}])
     rows.append([{"text": "🗑 حذف مطلب", "callback_data": "delete"},
                  {"text": "📊 آمار", "callback_data": "stats"},
                  {"text": "❓ راهنما", "callback_data": "help"}])
@@ -93,10 +99,12 @@ WELCOME = ("سلام! 👋 من جزوه‌یارم.\n\n"
 
 
 def send(chat_id, text, markup=None):
-    params = {"chat_id": chat_id, "text": text}
-    if markup:
-        params["reply_markup"] = markup
-    api("sendMessage", **params)
+    chunks = [text[i:i+3500] for i in range(0, len(text), 3500)] or [""]
+    for i, chunk in enumerate(chunks):
+        params = {"chat_id": chat_id, "text": chunk}
+        if markup and i == len(chunks) - 1:
+            params["reply_markup"] = markup
+        api("sendMessage", **params)
 
 
 def send_course(chat_id, user_id, course):
@@ -180,12 +188,70 @@ def admin_keyboard():
     return {"inline_keyboard": [
         [{"text": "📊 آمار کلی", "callback_data": "adm:stats"},
          {"text": "👥 لیست کاربران", "callback_data": "adm:users"}],
-        [{"text": "📦 بکاپ همه مطالب", "callback_data": "adm:backup"}],
+        [{"text": "📢 پیام همگانی", "callback_data": "adm:broadcast"},
+         {"text": "📦 بکاپ همه مطالب", "callback_data": "adm:backup"}],
     ]}
 
 
 def send_admin(chat_id):
     send(chat_id, "🛠 پنل مدیریت جزوه‌یار\nچی رو مدیریت کنیم؟", admin_keyboard())
+
+
+def redeem_share(chat_id, user_id, code):
+    with db() as c:
+        row = c.execute("SELECT owner_id, course FROM shares WHERE code=?", (code,)).fetchone()
+        if not row:
+            send(chat_id, "این کد اشتراک معتبر نیست 🤷", menu(user_id))
+            return
+        owner, course = row
+        items = c.execute("SELECT kind, file_id, text, caption FROM materials WHERE user_id=? AND course=? ORDER BY id",
+                          (owner, course)).fetchall()
+        for kind, file_id, text_v, caption in items:
+            c.execute("INSERT INTO materials (user_id, course, kind, file_id, text, caption, created_at) VALUES (?,?,?,?,?,?,?)",
+                      (user_id, course, kind, file_id, text_v, caption, datetime.now().isoformat(timespec="seconds")))
+    send(chat_id, f"✅ {len(items)} مطلب از درس «{course}» به جزوه‌هات اضافه شد.", menu(user_id))
+
+
+def export_pdf(chat_id, user_id, course):
+    import io, subprocess, tempfile
+    from PIL import Image
+    with db() as c:
+        items = c.execute("SELECT kind, file_id, text, caption FROM materials WHERE user_id=? AND course=? ORDER BY id",
+                          (user_id, course)).fetchall()
+    pages = []
+    for kind, file_id, text_v, caption in items:
+        if kind == "photo" and file_id:
+            info = api("getFile", file_id=file_id)
+            path = info.get("result", {}).get("file_path")
+            if path:
+                raw = subprocess.run(["curl", "-s", "-m", "60",
+                                      f"https://api.telegram.org/file/bot{TOKEN}/{path}"],
+                                     capture_output=True).stdout
+                try:
+                    pages.append(Image.open(io.BytesIO(raw)).convert("RGB"))
+                except Exception:
+                    pass
+        elif kind == "text" and text_v:
+            img = Image.new("RGB", (1240, 1754), "white")
+            from PIL import ImageDraw
+            d = ImageDraw.Draw(img)
+            y = 80
+            for line in text_v.split("\n"):
+                d.text((80, y), line[:90], fill="black")
+                y += 40
+            pages.append(img)
+    if not pages:
+        send(chat_id, "برای خروجی PDF مطلب تصویری/متنی توی این درس نیست 🤷", menu(user_id))
+        return
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+        pages[0].save(tmp.name, save_all=True, append_images=pages[1:])
+        pdf_path = tmp.name
+    subprocess.run(["curl", "-s", "-m", "120", f"{API}/sendDocument",
+                    "-F", f"chat_id={chat_id}", "-F", f"document=@{pdf_path}",
+                    "-F", f"caption=📄 خروجی PDF درس {course} ({len(pages)} صفحه)"],
+                   capture_output=True, text=True)
+    os.unlink(pdf_path)
+    send(chat_id, "PDF آماده شد ✅", menu(user_id))
 
 
 def handle_message(msg):
@@ -198,6 +264,27 @@ def handle_message(msg):
                   "ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, username=excluded.username, last_seen=excluded.last_seen",
                   (user_id, frm.get("first_name", ""), frm.get("username", ""),
                    datetime.now().isoformat(timespec="seconds"), datetime.now().isoformat(timespec="seconds")))
+    with db() as c:
+        banned = c.execute("SELECT 1 FROM banned WHERE user_id=?", (user_id,)).fetchone()
+    if banned and user_id != ADMIN_ID:
+        send(chat_id, "دسترسی شما به ربات مسدود شده است 🚫")
+        return
+    if user_id == ADMIN_ID and admin_state.get(user_id) == "broadcast" and text and not text.startswith("/"):
+        admin_state.pop(user_id, None)
+        with db() as c:
+            targets = [r[0] for r in c.execute("SELECT user_id FROM users").fetchall()]
+        sent = 0
+        for target in targets:
+            try:
+                send(target, f"📢 پیام مدیر:\n\n{text}")
+                sent += 1
+            except Exception:
+                pass
+        send(chat_id, f"پیام همگانی برای {sent} کاربر ارسال شد ✅", admin_keyboard())
+        return
+    if text.startswith("/get "):
+        redeem_share(chat_id, user_id, text.split(maxsplit=1)[1].strip())
+        return
     if text.startswith("/admin"):
         if user_id == ADMIN_ID:
             send_admin(chat_id)
@@ -372,6 +459,7 @@ def handle_callback(cb):
         lines += [f"📚 {cname} — {n}" for cname, n in rows]
         keyboard = [[{"text": "📥 دریافت همه مطالبش", "callback_data": f"admget:{target}"}],
                     [{"text": "🗑 حذف همه مطالبش", "callback_data": f"admdel:{target}"}],
+                    [{"text": "🚫 مسدود / رفع مسدودی", "callback_data": f"admbantoggle:{target}"}],
                     [{"text": "🔙 برگشت", "callback_data": "adm:users"}]]
         send(chat_id, "\n".join(lines), {"inline_keyboard": keyboard})
     elif data.startswith("admget:"):
@@ -396,6 +484,53 @@ def handle_callback(cb):
         with db() as c:
             c.execute("DELETE FROM materials WHERE user_id=?", (target,))
         send(chat_id, f"همه مطالب کاربر {target} حذف شد 🗑", admin_keyboard())
+    elif data == "share":
+        rows = courses(user_id)
+        if not rows:
+            send(chat_id, "درسی نداری که اشتراک بذاری 🤷", menu(user_id))
+        else:
+            keyboard = [[{"text": f"📤 {c} ({n})", "callback_data": f"sharecourse:{i}"}] for i, (c, n) in enumerate(rows)]
+            send(chat_id, "کدوم درس رو اشتراک بذارم؟", {"inline_keyboard": keyboard})
+    elif data.startswith("sharecourse:"):
+        import secrets, string
+        idx = int(data.split(":", 1)[1])
+        names = [c for c, _ in courses(user_id)]
+        if 0 <= idx < len(names):
+            code = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+            with db() as c:
+                c.execute("INSERT INTO shares (code, owner_id, course, created_at) VALUES (?,?,?,?)",
+                          (code, user_id, names[idx], datetime.now().isoformat(timespec="seconds")))
+            send(chat_id, f"📤 کد اشتراک درس «{names[idx]}»:\n\n{code}\n\nدوستت توی ربات این رو بفرسته:\n/get {code}", menu(user_id))
+    elif data == "pdf":
+        rows = courses(user_id)
+        if not rows:
+            send(chat_id, "درسی نداری 🤷", menu(user_id))
+        else:
+            keyboard = [[{"text": f"📄 {c} ({n})", "callback_data": f"pdfcourse:{i}"}] for i, (c, n) in enumerate(rows)]
+            send(chat_id, "خروجی PDF کدوم درس رو بسازم؟", {"inline_keyboard": keyboard})
+    elif data.startswith("pdfcourse:"):
+        idx = int(data.split(":", 1)[1])
+        names = [c for c, _ in courses(user_id)]
+        if 0 <= idx < len(names):
+            send(chat_id, "دارم PDF رو می‌سازم... ⏳")
+            _pool.submit(export_pdf, chat_id, user_id, names[idx])
+    elif data == "adm:broadcast":
+        if user_id != ADMIN_ID:
+            return
+        admin_state[user_id] = "broadcast"
+        send(chat_id, "📢 متن پیام همگانی رو بفرست:")
+    elif data.startswith("admbantoggle:"):
+        if user_id != ADMIN_ID:
+            return
+        target = int(data.split(":", 1)[1])
+        with db() as c:
+            banned = c.execute("SELECT 1 FROM banned WHERE user_id=?", (target,)).fetchone()
+            if banned:
+                c.execute("DELETE FROM banned WHERE user_id=?", (target,))
+                send(chat_id, f"کاربر {target} از مسدودی خارج شد ✅", admin_keyboard())
+            else:
+                c.execute("INSERT OR IGNORE INTO banned (user_id) VALUES (?)", (target,))
+                send(chat_id, f"کاربر {target} مسدود شد 🚫", admin_keyboard())
     elif data == "add":
         send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
     elif data == "help":
