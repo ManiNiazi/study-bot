@@ -17,6 +17,7 @@ API = f"https://api.telegram.org/bot{TOKEN}"
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "study_bot.db")
 pending = {}  # user_id -> list of (kind, file_id, text, caption)
 batch_mode = set()  # user_ids currently collecting a batch (خوشه‌ای)
+albums = {}  # media_group_id -> {"user_id":..., "chat_id":..., "timer":...}
 
 
 def _api_curl(method, params):
@@ -67,7 +68,9 @@ def menu(user_id):
     rows = [[{"text": f"📚 {c} ({n})", "callback_data": f"course:{i}"}] for i, (c, n) in enumerate(courses(user_id))]
     rows.append([{"text": "➕ افزودن مطلب جدید", "callback_data": "add"},
                  {"text": "🍇 ارسال خوشه‌ای", "callback_data": "batch"}])
-    rows.append([{"text": "❓ راهنما", "callback_data": "help"}])
+    rows.append([{"text": "🗑 حذف مطلب", "callback_data": "delete"},
+                 {"text": "📊 آمار", "callback_data": "stats"},
+                 {"text": "❓ راهنما", "callback_data": "help"}])
     return {"inline_keyboard": rows}
 
 
@@ -131,12 +134,61 @@ def save(user_id, course, data):
                    datetime.now().isoformat(timespec="seconds")))
 
 
+def finish_album(chat_id, user_id, gid):
+    albums.pop(gid, None)
+    items = pending.get(user_id, [])
+    if not items:
+        return
+    rows = [[{"text": f"📚 {c}", "callback_data": f"save:{i}"}] for i, (c, _) in enumerate(courses(user_id))]
+    send(chat_id, f"🖼 آلبومت رو گرفتم ({len(items)} تا). همه مال کدوم درسن؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+         {"inline_keyboard": rows} if rows else None)
+
+
+def send_stats(chat_id, user_id):
+    rows = courses(user_id)
+    total = sum(n for _, n in rows)
+    if not rows:
+        send(chat_id, "هنوز مطلبی ذخیره نکردی 📥", menu(user_id))
+        return
+    lines = [f"📊 آمار جزوه‌هات", f"مجموع: {total} مطلب در {len(rows)} درس", ""]
+    lines += [f"📚 {c} — {n} مطلب" for c, n in rows]
+    send(chat_id, "\n".join(lines), menu(user_id))
+
+
+def send_delete_menu(chat_id, user_id):
+    rows = courses(user_id)
+    if not rows:
+        send(chat_id, "مطلبی نداری که حذف کنی 🤷", menu(user_id))
+        return
+    keyboard = [[{"text": f"🗑 {c} ({n})", "callback_data": f"delcourse:{i}"}] for i, (c, n) in enumerate(rows)]
+    send(chat_id, "از کدوم درس حذف کنم؟", {"inline_keyboard": keyboard})
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user_id = msg["from"]["id"]
     text = msg.get("text", "")
     if text.startswith("/start") or text.startswith("/help"):
         send(chat_id, WELCOME, menu(user_id))
+        return
+    if text.startswith("/stats"):
+        send_stats(chat_id, user_id)
+        return
+    if text.startswith("/delete"):
+        send_delete_menu(chat_id, user_id)
+        return
+    # Album (media group) -> auto batch
+    if msg.get("media_group_id"):
+        data = extract(msg)
+        if data:
+            pending.setdefault(user_id, []).append(data)
+            gid = msg["media_group_id"]
+            entry = albums.get(gid)
+            if entry and entry.get("timer"):
+                entry["timer"].cancel()
+            timer = threading.Timer(2.0, finish_album, args=(chat_id, user_id, gid))
+            albums[gid] = {"timer": timer}
+            timer.start()
         return
     if text.startswith("/batch"):
         batch_mode.add(user_id)
@@ -219,6 +271,33 @@ def handle_callback(cb):
         batch_mode.discard(user_id)
         pending.pop(user_id, None)
         send(chat_id, "لغو شد ❌", menu(user_id))
+    elif data == "delete":
+        send_delete_menu(chat_id, user_id)
+    elif data == "stats":
+        send_stats(chat_id, user_id)
+    elif data.startswith("delcourse:"):
+        idx = int(data.split(":", 1)[1])
+        names = [c for c, _ in courses(user_id)]
+        if 0 <= idx < len(names):
+            course = names[idx]
+            with db() as c:
+                items = c.execute("SELECT id, kind, text, caption FROM materials WHERE user_id=? AND course=? ORDER BY id",
+                                  (user_id, course)).fetchall()
+            keyboard = [[{"text": f"🗑 {kind} #{mid}", "callback_data": f"delitem:{mid}"}] for mid, kind, _t, _c in items]
+            keyboard.append([{"text": f"⚠️ حذف کل درس «{course}»", "callback_data": f"delall:{idx}"}])
+            send(chat_id, f"مطالب درس «{course}» — کدوم رو حذف کنم؟", {"inline_keyboard": keyboard})
+    elif data.startswith("delitem:"):
+        mid = int(data.split(":", 1)[1])
+        with db() as c:
+            c.execute("DELETE FROM materials WHERE id=? AND user_id=?", (mid, user_id))
+        send(chat_id, "حذف شد 🗑", menu(user_id))
+    elif data.startswith("delall:"):
+        idx = int(data.split(":", 1)[1])
+        names = [c for c, _ in courses(user_id)]
+        if 0 <= idx < len(names):
+            with db() as c:
+                c.execute("DELETE FROM materials WHERE user_id=? AND course=?", (user_id, names[idx]))
+            send(chat_id, f"کل درس «{names[idx]}» حذف شد 🗑", menu(user_id))
     elif data == "add":
         send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
     elif data == "help":
