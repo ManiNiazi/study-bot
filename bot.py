@@ -481,7 +481,7 @@ def handle_callback(cb):
                 params = {"chat_id": chat_id, kind: file_id, "caption": f"[{course}] {caption or ''}"}
                 api(methods[kind], **params)
         send(chat_id, "تموم شد ✅", admin_keyboard())
-    elif data.startswith("admdel:"):
+    elif data.startswith("admdel:") and not data.startswith("admdelitem:"):
         if user_id != ADMIN_ID:
             return
         target = int(data.split(":", 1)[1])
