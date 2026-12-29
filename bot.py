@@ -12,6 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 _pool = ThreadPoolExecutor(max_workers=8)
 from datetime import datetime
 
+os.environ["NO_PROXY"] = "localhost,127.0.0.1"
+os.environ["no_proxy"] = "localhost,127.0.0.1"
 TOKEN = os.environ.get("BOT_TOKEN", "")
 API = f"https://api.telegram.org/bot{TOKEN}"
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "study_bot.db")
@@ -32,20 +34,24 @@ def _api_curl(method, params):
     return json.loads(result.stdout)
 
 
+try:
+    import httpx
+    _client = httpx.Client(timeout=httpx.Timeout(40.0, connect=10.0),
+                           limits=httpx.Limits(max_connections=20, max_keepalive_connections=20))
+except Exception:
+    _client = None
+
+
 def api(method, **params):
-    # getUpdates can be huge and the proxy truncates urllib -> curl.
-    # Everything else is small: urllib is much faster than spawning curl.
-    if method == "getUpdates":
-        data = _api_curl(method, params)
-    else:
+    # Persistent keep-alive client: ~0.1s per call after the first.
+    if _client is not None:
         try:
-            req = urllib.request.Request(
-                f"{API}/{method}", data=json.dumps(params).encode(),
-                headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = json.loads(resp.read())
+            resp = _client.post(f"{API}/{method}", json=params)
+            data = resp.json()
         except Exception:
             data = _api_curl(method, params)
+    else:
+        data = _api_curl(method, params)
     if not data.get("ok"):
         print(f"api {method} failed: {str(data)[:300]}", flush=True)
     return data
