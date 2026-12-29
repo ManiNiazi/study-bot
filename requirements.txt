@@ -1,1 +1,1 @@
-# No dependencies - Python standard library only
+httpx>=0.27
