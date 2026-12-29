@@ -285,6 +285,9 @@ def handle_message(msg):
     if text.startswith("/get "):
         redeem_share(chat_id, user_id, text.split(maxsplit=1)[1].strip())
         return
+    if text.strip().lower() in ("/creator", "/credit"):
+        send(chat_id, "🤖 این ربات و کدهای آن توسط Mani. N نوشته شده است.")
+        return
     if text.startswith("/admin"):
         if user_id == ADMIN_ID:
             send_admin(chat_id)
