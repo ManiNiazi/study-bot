@@ -11,7 +11,8 @@ from datetime import datetime
 TOKEN = os.environ.get("BOT_TOKEN", "")
 API = f"https://api.telegram.org/bot{TOKEN}"
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "study_bot.db")
-pending = {}  # user_id -> (kind, file_id, text, caption)
+pending = {}  # user_id -> list of (kind, file_id, text, caption)
+batch_mode = set()  # user_ids currently collecting a batch (خوشه‌ای)
 
 
 def api(method, **params):
@@ -47,13 +48,15 @@ def courses(user_id):
 def menu(user_id):
     rows = [[{"text": f"📚 {c} ({n})", "callback_data": f"course:{i}"}] for i, (c, n) in enumerate(courses(user_id))]
     rows.append([{"text": "➕ افزودن مطلب جدید", "callback_data": "add"},
-                 {"text": "❓ راهنما", "callback_data": "help"}])
+                 {"text": "🍇 ارسال خوشه‌ای", "callback_data": "batch"}])
+    rows.append([{"text": "❓ راهنما", "callback_data": "help"}])
     return {"inline_keyboard": rows}
 
 
 WELCOME = ("سلام! 👋 من جزوه‌یارم.\n\n"
            "📥 هر مطلبی (فایل، عکس، متن، ویس، ویدیو) بفرستی، می‌پرسم مال کدوم درسه و ذخیره‌ش می‌کنم.\n"
-           "📤 هر وقت اسم درس رو بگی یا دکمه‌ش رو بزنی، همه مطالب اون درس رو برات می‌فرستم.")
+           "📤 هر وقت اسم درس رو بگی یا دکمه‌ش رو بزنی، همه مطالب اون درس رو برات می‌فرستم.\n"
+           "🍇 ارسال خوشه‌ای: چندین فایل رو پشت سر هم بفرست و همه رو یکجا توی یه درس ذخیره کن.")
 
 
 def send(chat_id, text, markup=None):
@@ -117,16 +120,32 @@ def handle_message(msg):
     if text.startswith("/start") or text.startswith("/help"):
         send(chat_id, WELCOME, menu(user_id))
         return
+    if text.startswith("/batch"):
+        batch_mode.add(user_id)
+        pending[user_id] = []
+        send(chat_id, "🍇 حالت ارسال خوشه‌ای روشن شد!\nهر چند تا فایل، عکس، متن، ویس یا ویدیو می‌خوای پشت سر هم بفرست.\nوقتی تموم شد دکمه «تموم شد» رو بزن تا بپرسم مال کدوم درسه.",
+             {"inline_keyboard": [[{"text": "✅ تموم شد، ذخیره کن", "callback_data": "batch_done"},
+                                    {"text": "❌ لغو", "callback_data": "batch_cancel"}]]})
+        return
+    if user_id in batch_mode:
+        data = extract(msg)
+        if data and not (data[0] == "text" and data[2].startswith("/")):
+            pending.setdefault(user_id, []).append(data)
+            send(chat_id, f"🍇 گرفتم ({len(pending[user_id])} تا شد). بازم بفرست یا «تموم شد» رو بزن.",
+                 {"inline_keyboard": [[{"text": "✅ تموم شد، ذخیره کن", "callback_data": "batch_done"},
+                                        {"text": "❌ لغو", "callback_data": "batch_cancel"}]]})
+            return
     if text.startswith("/courses"):
         rows = courses(user_id)
         send(chat_id, "\n".join(f"📚 {c} — {n} مطلب" for c, n in rows) or "هنوز مطلبی ذخیره نکردی 📥",
              menu(user_id))
         return
     # Waiting for a course name?
-    if user_id in pending and text and not text.startswith("/"):
-        data = pending.pop(user_id)
-        save(user_id, text, data)
-        send(chat_id, f"ذخیره شد ✅ توی درس «{text.strip()}».\nهر وقت اسمش رو بگی برات می‌فرستم.",
+    if user_id in pending and pending[user_id] and text and not text.startswith("/"):
+        items = pending.pop(user_id)
+        for data in items:
+            save(user_id, text, data)
+        send(chat_id, f"ذخیره شد ✅ {len(items)} مطلب توی درس «{text.strip()}».\nهر وقت اسمش رو بگی برات می‌فرستم.",
              menu(user_id))
         return
     # Course name request?
@@ -137,7 +156,7 @@ def handle_message(msg):
     if not data:
         send(chat_id, "این نوع پیام رو نمی‌تونم ذخیره کنم 🙏 فایل، عکس، متن، ویس یا ویدیو بفرست.")
         return
-    pending[user_id] = data
+    pending[user_id] = [data]
     rows = [[{"text": f"📚 {c}", "callback_data": f"save:{i}"}] for i, (c, _) in enumerate(courses(user_id))]
     send(chat_id, "گرفتم ✅ مال کدوم درسه؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
          {"inline_keyboard": rows} if rows else None)
@@ -157,10 +176,31 @@ def handle_callback(cb):
         idx = int(data.split(":", 1)[1])
         names = [c for c, _ in courses(user_id)]
         course = names[idx] if 0 <= idx < len(names) else "عمومی"
-        item = pending.pop(user_id, None)
-        if item:
-            save(user_id, course, item)
-            send(chat_id, f"ذخیره شد ✅ توی درس «{course}».", menu(user_id))
+        items = pending.pop(user_id, [])
+        if items:
+            for item in items:
+                save(user_id, course, item)
+            send(chat_id, f"ذخیره شد ✅ {len(items)} مطلب توی درس «{course}».", menu(user_id))
+    elif data == "batch":
+        batch_mode.add(user_id)
+        pending[user_id] = []
+        send(chat_id, "🍇 حالت ارسال خوشه‌ای روشن شد!\nهر چند تا فایل، عکس، متن، ویس یا ویدیو می‌خوای پشت سر هم بفرست.\nوقتی تموم شد دکمه «تموم شد» رو بزن.",
+             {"inline_keyboard": [[{"text": "✅ تموم شد، ذخیره کن", "callback_data": "batch_done"},
+                                    {"text": "❌ لغو", "callback_data": "batch_cancel"}]]})
+    elif data == "batch_done":
+        batch_mode.discard(user_id)
+        items = pending.get(user_id, [])
+        if not items:
+            pending.pop(user_id, None)
+            send(chat_id, "چیزی نفرستادی که 🤷", menu(user_id))
+        else:
+            rows = [[{"text": f"📚 {c}", "callback_data": f"save:{i}"}] for i, (c, _) in enumerate(courses(user_id))]
+            send(chat_id, f"🍇 {len(items)} مطلب گرفتم. همه مال کدوم درسن؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+                 {"inline_keyboard": rows} if rows else None)
+    elif data == "batch_cancel":
+        batch_mode.discard(user_id)
+        pending.pop(user_id, None)
+        send(chat_id, "لغو شد ❌", menu(user_id))
     elif data == "add":
         send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
     elif data == "help":
