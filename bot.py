@@ -5,7 +5,11 @@ import json
 import os
 import sqlite3
 import time
+import threading
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+_pool = ThreadPoolExecutor(max_workers=8)
 from datetime import datetime
 
 TOKEN = os.environ.get("BOT_TOKEN", "")
@@ -15,24 +19,38 @@ pending = {}  # user_id -> list of (kind, file_id, text, caption)
 batch_mode = set()  # user_ids currently collecting a batch (خوشه‌ای)
 
 
-def api(method, **params):
-    # Use curl: the sandbox proxy truncates large urllib responses.
+def _api_curl(method, params):
     import subprocess
-    payload = json.dumps(params)
     result = subprocess.run(
         ["curl", "-s", "-m", "60", f"{API}/{method}",
-         "-H", "Content-Type: application/json", "-d", payload],
+         "-H", "Content-Type: application/json", "-d", json.dumps(params)],
         capture_output=True, text=True, timeout=70)
     if result.returncode != 0 or not result.stdout:
         raise RuntimeError(f"curl failed for {method}: {result.stderr[:200]}")
-    data = json.loads(result.stdout)
+    return json.loads(result.stdout)
+
+
+def api(method, **params):
+    # getUpdates can be huge and the proxy truncates urllib -> curl.
+    # Everything else is small: urllib is much faster than spawning curl.
+    if method == "getUpdates":
+        data = _api_curl(method, params)
+    else:
+        try:
+            req = urllib.request.Request(
+                f"{API}/{method}", data=json.dumps(params).encode(),
+                headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read())
+        except Exception:
+            data = _api_curl(method, params)
     if not data.get("ok"):
         print(f"api {method} failed: {str(data)[:300]}", flush=True)
     return data
 
 
 def db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.execute("""CREATE TABLE IF NOT EXISTS materials (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, course TEXT,
         kind TEXT, file_id TEXT, text TEXT, caption TEXT, created_at TEXT)""")
@@ -214,19 +232,19 @@ def main():
     offset = None
     while True:
         try:
-            params = {"timeout": 20, "allowed_updates": ["message", "callback_query"]}
+            params = {"timeout": 25, "allowed_updates": ["message", "callback_query"]}
             if offset is not None:
                 params["offset"] = offset
             result = api("getUpdates", **params).get("result", [])
             for update in result:
                 offset = update["update_id"] + 1
                 if "message" in update:
-                    handle_message(update["message"])
+                    _pool.submit(handle_message, update["message"])
                 elif "callback_query" in update:
-                    handle_callback(update["callback_query"])
+                    _pool.submit(handle_callback, update["callback_query"])
         except Exception as exc:
             print("error:", exc, flush=True)
-            time.sleep(3)
+            time.sleep(0.5)
 
 
 if __name__ == "__main__":
