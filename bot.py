@@ -15,11 +15,19 @@ pending = {}  # user_id -> (kind, file_id, text, caption)
 
 
 def api(method, **params):
-    data = json.dumps(params).encode()
-    req = urllib.request.Request(f"{API}/{method}", data=data,
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.loads(resp.read())
+    # Use curl: the sandbox proxy truncates large urllib responses.
+    import subprocess
+    payload = json.dumps(params)
+    result = subprocess.run(
+        ["curl", "-s", "-m", "60", f"{API}/{method}",
+         "-H", "Content-Type: application/json", "-d", payload],
+        capture_output=True, text=True, timeout=70)
+    if result.returncode != 0 or not result.stdout:
+        raise RuntimeError(f"curl failed for {method}: {result.stderr[:200]}")
+    data = json.loads(result.stdout)
+    if not data.get("ok"):
+        print(f"api {method} failed: {str(data)[:300]}", flush=True)
+    return data
 
 
 def db():
@@ -37,7 +45,7 @@ def courses(user_id):
 
 
 def menu(user_id):
-    rows = [[{"text": f"📚 {c} ({n})", "callback_data": f"course:{c}"}] for c, n in courses(user_id)]
+    rows = [[{"text": f"📚 {c} ({n})", "callback_data": f"course:{i}"}] for i, (c, n) in enumerate(courses(user_id))]
     rows.append([{"text": "➕ افزودن مطلب جدید", "callback_data": "add"},
                  {"text": "❓ راهنما", "callback_data": "help"}])
     return {"inline_keyboard": rows}
@@ -130,7 +138,7 @@ def handle_message(msg):
         send(chat_id, "این نوع پیام رو نمی‌تونم ذخیره کنم 🙏 فایل، عکس، متن، ویس یا ویدیو بفرست.")
         return
     pending[user_id] = data
-    rows = [[{"text": f"📚 {c}", "callback_data": f"save:{c}"}] for c, _ in courses(user_id)]
+    rows = [[{"text": f"📚 {c}", "callback_data": f"save:{i}"}] for i, (c, _) in enumerate(courses(user_id))]
     send(chat_id, "گرفتم ✅ مال کدوم درسه؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
          {"inline_keyboard": rows} if rows else None)
 
@@ -141,9 +149,14 @@ def handle_callback(cb):
     user_id = cb["from"]["id"]
     data = cb.get("data", "")
     if data.startswith("course:"):
-        send_course(chat_id, user_id, data.split(":", 1)[1])
+        idx = int(data.split(":", 1)[1])
+        names = [c for c, _ in courses(user_id)]
+        if 0 <= idx < len(names):
+            send_course(chat_id, user_id, names[idx])
     elif data.startswith("save:"):
-        course = data.split(":", 1)[1]
+        idx = int(data.split(":", 1)[1])
+        names = [c for c, _ in courses(user_id)]
+        course = names[idx] if 0 <= idx < len(names) else "عمومی"
         item = pending.pop(user_id, None)
         if item:
             save(user_id, course, item)
@@ -161,7 +174,7 @@ def main():
     offset = None
     while True:
         try:
-            params = {"timeout": 30}
+            params = {"timeout": 20, "allowed_updates": ["message", "callback_query"]}
             if offset is not None:
                 params["offset"] = offset
             result = api("getUpdates", **params).get("result", [])
