@@ -15,6 +15,7 @@ from datetime import datetime
 TOKEN = os.environ.get("BOT_TOKEN", "")
 API = f"https://api.telegram.org/bot{TOKEN}"
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "study_bot.db")
+ADMIN_ID = 8165561855
 pending = {}  # user_id -> list of (kind, file_id, text, caption)
 batch_mode = set()  # user_ids currently collecting a batch (خوشه‌ای)
 albums = {}  # media_group_id -> {"user_id":..., "chat_id":..., "timer":...}
@@ -55,6 +56,8 @@ def db():
     conn.execute("""CREATE TABLE IF NOT EXISTS materials (
         id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, course TEXT,
         kind TEXT, file_id TEXT, text TEXT, caption TEXT, created_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY, name TEXT, username TEXT, first_seen TEXT, last_seen TEXT)""")
     return conn
 
 
@@ -65,12 +68,15 @@ def courses(user_id):
 
 
 def menu(user_id):
+    # admin gets an extra panel button
     rows = [[{"text": f"📚 {c} ({n})", "callback_data": f"course:{i}"}] for i, (c, n) in enumerate(courses(user_id))]
     rows.append([{"text": "➕ افزودن مطلب جدید", "callback_data": "add"},
                  {"text": "🍇 ارسال خوشه‌ای", "callback_data": "batch"}])
     rows.append([{"text": "🗑 حذف مطلب", "callback_data": "delete"},
                  {"text": "📊 آمار", "callback_data": "stats"},
                  {"text": "❓ راهنما", "callback_data": "help"}])
+    if user_id == ADMIN_ID:
+        rows.append([{"text": "🛠 پنل مدیریت", "callback_data": "adm:stats"}])
     return {"inline_keyboard": rows}
 
 
@@ -164,10 +170,34 @@ def send_delete_menu(chat_id, user_id):
     send(chat_id, "از کدوم درس حذف کنم؟", {"inline_keyboard": keyboard})
 
 
+def admin_keyboard():
+    return {"inline_keyboard": [
+        [{"text": "📊 آمار کلی", "callback_data": "adm:stats"},
+         {"text": "👥 لیست کاربران", "callback_data": "adm:users"}],
+        [{"text": "📦 بکاپ همه مطالب", "callback_data": "adm:backup"}],
+    ]}
+
+
+def send_admin(chat_id):
+    send(chat_id, "🛠 پنل مدیریت جزوه‌یار\nچی رو مدیریت کنیم؟", admin_keyboard())
+
+
 def handle_message(msg):
     chat_id = msg["chat"]["id"]
     user_id = msg["from"]["id"]
     text = msg.get("text", "")
+    frm = msg.get("from", {})
+    with db() as c:
+        c.execute("INSERT INTO users (user_id, name, username, first_seen, last_seen) VALUES (?,?,?,?,?) "
+                  "ON CONFLICT(user_id) DO UPDATE SET name=excluded.name, username=excluded.username, last_seen=excluded.last_seen",
+                  (user_id, frm.get("first_name", ""), frm.get("username", ""),
+                   datetime.now().isoformat(timespec="seconds"), datetime.now().isoformat(timespec="seconds")))
+    if text.startswith("/admin"):
+        if user_id == ADMIN_ID:
+            send_admin(chat_id)
+        else:
+            send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
+        return
     if text.startswith("/start") or text.startswith("/help"):
         send(chat_id, WELCOME, menu(user_id))
         return
@@ -298,6 +328,68 @@ def handle_callback(cb):
             with db() as c:
                 c.execute("DELETE FROM materials WHERE user_id=? AND course=?", (user_id, names[idx]))
             send(chat_id, f"کل درس «{names[idx]}» حذف شد 🗑", menu(user_id))
+    elif data.startswith("adm:"):
+        if user_id != ADMIN_ID:
+            send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
+            return
+        action = data.split(":", 1)[1]
+        if action == "stats":
+            with db() as c:
+                total = c.execute("SELECT COUNT(*) FROM materials").fetchone()[0]
+                users_n = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+                by_course = c.execute("SELECT course, COUNT(*) FROM materials GROUP BY course ORDER BY COUNT(*) DESC").fetchall()
+            lines = [f"📊 آمار کلی ربات", f"کاربران: {users_n}", f"مطالب: {total}", ""]
+            lines += [f"📚 {cname} — {n}" for cname, n in by_course]
+            send(chat_id, "\n".join(lines), admin_keyboard())
+        elif action == "users":
+            with db() as c:
+                rows = c.execute("SELECT u.user_id, u.name, u.username, COUNT(m.id) FROM users u LEFT JOIN materials m ON m.user_id=u.user_id GROUP BY u.user_id ORDER BY COUNT(m.id) DESC").fetchall()
+                extra = c.execute("SELECT DISTINCT user_id FROM materials WHERE user_id NOT IN (SELECT user_id FROM users)").fetchall()
+            keyboard = [[{"text": f"👤 {name or uid} (@{uname or '-'}) — {n} مطلب", "callback_data": f"admuser:{uid}"}]
+                        for uid, name, uname, n in rows]
+            keyboard += [[{"text": f"👤 {uid[0]}", "callback_data": f"admuser:{uid[0]}"}] for uid in extra]
+            send(chat_id, "👥 کاربران ربات:", {"inline_keyboard": keyboard} if keyboard else admin_keyboard())
+        elif action == "backup":
+            with db() as c:
+                rows = c.execute("SELECT user_id, course, kind, text, caption, created_at FROM materials ORDER BY user_id, course, id").fetchall()
+            lines = [f"بکاپ همه مطالب — {len(rows)} مطلب", ""]
+            for uid, course, kind, text_v, caption, created in rows:
+                lines.append(f"[{uid}] {course} | {kind} | {text_v or caption or ''} | {created}")
+            send(chat_id, "\n".join(lines)[:4000], admin_keyboard())
+    elif data.startswith("admuser:"):
+        if user_id != ADMIN_ID:
+            return
+        target = int(data.split(":", 1)[1])
+        with db() as c:
+            rows = c.execute("SELECT course, COUNT(*) FROM materials WHERE user_id=? GROUP BY course", (target,)).fetchall()
+        lines = [f"👤 کاربر {target}", f"مجموع: {sum(n for _, n in rows)} مطلب", ""]
+        lines += [f"📚 {cname} — {n}" for cname, n in rows]
+        keyboard = [[{"text": "📥 دریافت همه مطالبش", "callback_data": f"admget:{target}"}],
+                    [{"text": "🗑 حذف همه مطالبش", "callback_data": f"admdel:{target}"}],
+                    [{"text": "🔙 برگشت", "callback_data": "adm:users"}]]
+        send(chat_id, "\n".join(lines), {"inline_keyboard": keyboard})
+    elif data.startswith("admget:"):
+        if user_id != ADMIN_ID:
+            return
+        target = int(data.split(":", 1)[1])
+        with db() as c:
+            items = c.execute("SELECT course, kind, file_id, text, caption FROM materials WHERE user_id=? ORDER BY course, id", (target,)).fetchall()
+        send(chat_id, f"📥 مطالب کاربر {target} ({len(items)} تا):")
+        methods = {"document": "sendDocument", "photo": "sendPhoto", "voice": "sendVoice", "video": "sendVideo", "audio": "sendAudio"}
+        for course, kind, file_id, text_v, caption in items:
+            if kind == "text":
+                send(chat_id, f"[{course}] {text_v}")
+            else:
+                params = {"chat_id": chat_id, kind: file_id, "caption": f"[{course}] {caption or ''}"}
+                api(methods[kind], **params)
+        send(chat_id, "تموم شد ✅", admin_keyboard())
+    elif data.startswith("admdel:"):
+        if user_id != ADMIN_ID:
+            return
+        target = int(data.split(":", 1)[1])
+        with db() as c:
+            c.execute("DELETE FROM materials WHERE user_id=?", (target,))
+        send(chat_id, f"همه مطالب کاربر {target} حذف شد 🗑", admin_keyboard())
     elif data == "add":
         send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
     elif data == "help":
