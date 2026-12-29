@@ -459,6 +459,7 @@ def handle_callback(cb):
         lines += [f"📚 {cname} — {n}" for cname, n in rows]
         keyboard = [[{"text": "📥 دریافت همه مطالبش", "callback_data": f"admget:{target}"}],
                     [{"text": "🗑 حذف همه مطالبش", "callback_data": f"admdel:{target}"}],
+                    [{"text": "🗑 حذف مطلب خاص", "callback_data": f"admitems:{target}"}],
                     [{"text": "🚫 مسدود / رفع مسدودی", "callback_data": f"admbantoggle:{target}"}],
                     [{"text": "🔙 برگشت", "callback_data": "adm:users"}]]
         send(chat_id, "\n".join(lines), {"inline_keyboard": keyboard})
@@ -483,7 +484,11 @@ def handle_callback(cb):
         target = int(data.split(":", 1)[1])
         with db() as c:
             c.execute("DELETE FROM materials WHERE user_id=?", (target,))
-        send(chat_id, f"همه مطالب کاربر {target} حذف شد 🗑", admin_keyboard())
+        try:
+            send(target, "🗑 همه مطالب شما توسط مدیر حذف شد.")
+        except Exception:
+            pass
+        send(chat_id, f"همه مطالب کاربر {target} حذف شد و بهش اطلاع داده شد 🗑", admin_keyboard())
     elif data == "share":
         rows = courses(user_id)
         if not rows:
@@ -531,6 +536,35 @@ def handle_callback(cb):
             else:
                 c.execute("INSERT OR IGNORE INTO banned (user_id) VALUES (?)", (target,))
                 send(chat_id, f"کاربر {target} مسدود شد 🚫", admin_keyboard())
+    elif data.startswith("admitems:"):
+        if user_id != ADMIN_ID:
+            return
+        target = int(data.split(":", 1)[1])
+        with db() as c:
+            items = c.execute("SELECT id, course, kind FROM materials WHERE user_id=? ORDER BY course, id", (target,)).fetchall()
+        if not items:
+            send(chat_id, "این کاربر مطلبی نداره 🤷", admin_keyboard())
+        else:
+            keyboard = [[{"text": f"🗑 {course} | {kind} #{mid}", "callback_data": f"admdelitem:{mid}"}]
+                        for mid, course, kind in items]
+            send(chat_id, f"مطالب کاربر {target} — کدوم رو پاک کنم؟", {"inline_keyboard": keyboard})
+    elif data.startswith("admdelitem:"):
+        if user_id != ADMIN_ID:
+            return
+        mid = int(data.split(":", 1)[1])
+        with db() as c:
+            row = c.execute("SELECT user_id, course, kind FROM materials WHERE id=?", (mid,)).fetchone()
+            if row:
+                c.execute("DELETE FROM materials WHERE id=?", (mid,))
+        if row:
+            owner, course, kind = row
+            try:
+                send(owner, f"🗑 یکی از مطالب شما توسط مدیر حذف شد.\nدرس: «{course}» | نوع: {kind}")
+            except Exception:
+                pass
+            send(chat_id, f"مطلب #{mid} از درس «{course}» کاربر {owner} حذف شد و بهش اطلاع داده شد ✅", admin_keyboard())
+        else:
+            send(chat_id, "این مطلب پیدا نشد 🤷", admin_keyboard())
     elif data == "add":
         send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
     elif data == "help":
