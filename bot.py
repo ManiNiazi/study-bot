@@ -236,9 +236,8 @@ def export_pdf(chat_id, user_id, course):
             info = api("getFile", file_id=file_id)
             path = info.get("result", {}).get("file_path")
             if path:
-                raw = subprocess.run(["curl", "-s", "-m", "60",
-                                      f"https://api.telegram.org/file/bot{TOKEN}/{path}"],
-                                     capture_output=True).stdout
+                raw = _client.get(f"https://api.telegram.org/file/bot{TOKEN}/{path}",
+                                  timeout=60).content
                 try:
                     pages.append(Image.open(io.BytesIO(raw)).convert("RGB"))
                 except Exception:
@@ -258,10 +257,12 @@ def export_pdf(chat_id, user_id, course):
     with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
         pages[0].save(tmp.name, save_all=True, append_images=pages[1:])
         pdf_path = tmp.name
-    subprocess.run(["curl", "-s", "-m", "120", f"{API}/sendDocument",
-                    "-F", f"chat_id={chat_id}", "-F", f"document=@{pdf_path}",
-                    "-F", f"caption=📄 خروجی PDF درس {course} ({len(pages)} صفحه)"],
-                   capture_output=True, text=True)
+    with open(pdf_path, "rb") as f:
+        _client.post(f"{API}/sendDocument",
+                     data={"chat_id": str(chat_id),
+                           "caption": f"📄 خروجی PDF درس {course} ({len(pages)} صفحه)"},
+                     files={"document": (f"{course}.pdf", f, "application/pdf")},
+                     timeout=120)
     os.unlink(pdf_path)
     send(chat_id, "PDF آماده شد ✅", menu(user_id))
 
