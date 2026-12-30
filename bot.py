@@ -107,6 +107,18 @@ def send(chat_id, text, markup=None):
         api("sendMessage", **params)
 
 
+def send_text_material(chat_id, text):
+    # Long texts go out as an expandable quote so the preview stays short.
+    if len(text) > 500 or text.count("\n") > 10:
+        import html
+        for i in range(0, len(text), 3000):
+            chunk = html.escape(text[i:i+3000])
+            api("sendMessage", chat_id=chat_id,
+                text=f"<blockquote expandable>{chunk}</blockquote>", parse_mode="HTML")
+    else:
+        send(chat_id, text)
+
+
 def send_course(chat_id, user_id, course):
     with db() as c:
         items = c.execute("SELECT kind, file_id, text, caption FROM materials WHERE user_id=? AND course=? ORDER BY id",
@@ -121,7 +133,7 @@ def send_course(chat_id, user_id, course):
               "video": "video", "audio": "audio"}
     for kind, file_id, text, caption in items:
         if kind == "text":
-            send(chat_id, text)
+            send_text_material(chat_id, text)
         else:
             params = {"chat_id": chat_id, fields[kind]: file_id}
             if caption:
@@ -476,7 +488,7 @@ def handle_callback(cb):
         methods = {"document": "sendDocument", "photo": "sendPhoto", "voice": "sendVoice", "video": "sendVideo", "audio": "sendAudio"}
         for course, kind, file_id, text_v, caption in items:
             if kind == "text":
-                send(chat_id, f"[{course}] {text_v}")
+                send_text_material(chat_id, f"[{course}] {text_v}")
             else:
                 params = {"chat_id": chat_id, kind: file_id, "caption": f"[{course}] {caption or ''}"}
                 api(methods[kind], **params)
