@@ -87,6 +87,7 @@ def menu(user_id):
     rows.append([{"text": "🗑 حذف مطلب", "callback_data": "delete"},
                  {"text": "📊 آمار", "callback_data": "stats"},
                  {"text": "❓ راهنما", "callback_data": "help"}])
+    rows.append([{"text": "💬 پیام به سازنده", "callback_data": "contact"}])
     if user_id == ADMIN_ID:
         rows.append([{"text": "🛠 پنل مدیریت", "callback_data": "adm:stats"}])
     return {"inline_keyboard": rows}
@@ -294,6 +295,13 @@ def handle_message(msg):
             except Exception:
                 pass
         send(chat_id, f"پیام همگانی برای {sent} کاربر ارسال شد ✅", admin_keyboard())
+        return
+    if pending.get(f"contact:{user_id}") and text and not text.startswith("/"):
+        pending.pop(f"contact:{user_id}", None)
+        frm_name = frm.get("first_name", "کاربر")
+        uname = f" (@{frm['username']})" if frm.get("username") else ""
+        send(ADMIN_ID, f"💬 پیام جدید از {frm_name}{uname} (آیدی: {user_id}):\n\n{text}")
+        send(chat_id, "پیامت به سازنده رسید ✅ ممنون!", menu(user_id))
         return
     if text.startswith("/get "):
         redeem_share(chat_id, user_id, text.split(maxsplit=1)[1].strip())
@@ -583,6 +591,9 @@ def handle_callback(cb):
             send(chat_id, "این مطلب پیدا نشد 🤷", admin_keyboard())
     elif data == "add":
         send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
+    elif data == "contact":
+        pending[f"contact:{user_id}"] = True
+        send(chat_id, "💬 پیامت رو بنویس و بفرست؛ مستقیم به سازنده ربات می‌رسه.")
     elif data == "help":
         send(chat_id, WELCOME, menu(user_id))
 
