@@ -68,7 +68,53 @@ def db():
         code TEXT PRIMARY KEY, owner_id INTEGER, course TEXT, created_at TEXT)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS users (
         user_id INTEGER PRIMARY KEY, name TEXT, username TEXT, first_seen TEXT, last_seen TEXT)""")
+    try:
+        conn.execute("ALTER TABLE users ADD COLUMN lang TEXT")
+    except Exception:
+        pass
     return conn
+
+
+def get_lang(user_id):
+    with db() as c:
+        row = c.execute("SELECT lang FROM users WHERE user_id=?", (user_id,)).fetchone()
+    return row[0] if row and row[0] else None
+
+
+def set_lang(user_id, lang):
+    with db() as c:
+        c.execute("UPDATE users SET lang=? WHERE user_id=?", (lang, user_id))
+
+
+T = {
+    "fa": {"add": "➕ افزودن مطلب جدید", "batch": "🍇 ارسال خوشه‌ای", "share": "📤 اشتراک درس",
+           "pdf": "📄 خروجی PDF", "delete": "🗑 حذف مطلب", "stats": "📊 آمار", "help": "❓ راهنما",
+           "contact": "💬 پیام به سازنده", "admin": "🛠 پنل مدیریت", "lang": "🌐 تغییر زبان",
+           "welcome": None, "send_material": "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥",
+           "contact_prompt": "💬 پیامت رو بنویس و بفرست؛ مستقیم به سازنده ربات می‌رسه.",
+           "contact_done": "پیامت به سازنده رسید ✅ ممنون!"},
+    "en": {"add": "➕ Add material", "batch": "🍇 Batch upload", "share": "📤 Share course",
+           "pdf": "📄 PDF export", "delete": "🗑 Delete", "stats": "📊 Stats", "help": "❓ Help",
+           "contact": "💬 Message the creator", "admin": "🛠 Admin panel", "lang": "🌐 Change language",
+           "welcome": ("📚✨ Hi! I'm JozvehYar ✨📚\n━━━━━━━━━━━━━━\n"
+                       "📥 Send me any material (file, photo, text, voice, video) and I'll ask which course it belongs to and save it.\n\n"
+                       "📤 Whenever you type a course name or tap its button, I'll send you all its materials.\n\n"
+                       "🍇 Batch upload: send many files in a row and save them all into one course.\n"
+                       "━━━━━━━━━━━━━━\n👇 Start from the menu below"),
+           "send_material": "Send the material (file, photo, text, voice or video) 📥",
+           "contact_prompt": "💬 Write your message and send it; it goes straight to the bot's creator.",
+           "contact_done": "Your message reached the creator ✅ Thanks!"},
+}
+
+
+def t(user_id, key):
+    lang = get_lang(user_id) or "fa"
+    return T[lang][key]
+
+
+def welcome_text(user_id):
+    lang = get_lang(user_id) or "fa"
+    return WELCOME if lang == "fa" else T["en"]["welcome"]
 
 
 def courses(user_id):
@@ -78,19 +124,24 @@ def courses(user_id):
 
 
 def menu(user_id):
-    # admin gets an extra panel button
     rows = [[{"text": f"📚 {c} ({n})", "callback_data": f"course:{i}"}] for i, (c, n) in enumerate(courses(user_id))]
-    rows.append([{"text": "➕ افزودن مطلب جدید", "callback_data": "add"},
-                 {"text": "🍇 ارسال خوشه‌ای", "callback_data": "batch"}])
-    rows.append([{"text": "📤 اشتراک درس", "callback_data": "share"},
-                 {"text": "📄 خروجی PDF", "callback_data": "pdf"}])
-    rows.append([{"text": "🗑 حذف مطلب", "callback_data": "delete"},
-                 {"text": "📊 آمار", "callback_data": "stats"},
-                 {"text": "❓ راهنما", "callback_data": "help"}])
-    rows.append([{"text": "💬 پیام به سازنده", "callback_data": "contact"}])
+    rows.append([{"text": t(user_id, "add"), "callback_data": "add"},
+                 {"text": t(user_id, "batch"), "callback_data": "batch"}])
+    rows.append([{"text": t(user_id, "share"), "callback_data": "share"},
+                 {"text": t(user_id, "pdf"), "callback_data": "pdf"}])
+    rows.append([{"text": t(user_id, "delete"), "callback_data": "delete"},
+                 {"text": t(user_id, "stats"), "callback_data": "stats"},
+                 {"text": t(user_id, "help"), "callback_data": "help"}])
+    rows.append([{"text": t(user_id, "contact"), "callback_data": "contact"},
+                 {"text": t(user_id, "lang"), "callback_data": "lang"}])
     if user_id == ADMIN_ID:
-        rows.append([{"text": "🛠 پنل مدیریت", "callback_data": "adm:stats"}])
+        rows.append([{"text": t(user_id, "admin"), "callback_data": "adm:stats"}])
     return {"inline_keyboard": rows}
+
+
+def lang_keyboard():
+    return {"inline_keyboard": [[{"text": "🇮🇷 فارسی", "callback_data": "setlang:fa"},
+                                  {"text": "🇬🇧 English", "callback_data": "setlang:en"}]]}
 
 
 WELCOME = ("📚✨ سلام! من جزوه‌یارم ✨📚\n"
@@ -305,7 +356,7 @@ def handle_message(msg):
         uname = f" (@{frm['username']})" if frm.get("username") else ""
         send(ADMIN_ID, f"💬 پیام جدید از {frm_name}{uname} (آیدی: {user_id}):\n\n{text}",
              {"inline_keyboard": [[{"text": "↩️ پاسخ به این پیام", "callback_data": f"replyto:{user_id}"}]]})
-        send(chat_id, "پیامت به سازنده رسید ✅ ممنون!", menu(user_id))
+        send(chat_id, t(user_id, "contact_done"), menu(user_id))
         return
     if user_id == ADMIN_ID and pending.get("replyto") and text and not text.startswith("/"):
         target = pending.pop("replyto")
@@ -324,8 +375,14 @@ def handle_message(msg):
         else:
             send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
         return
-    if text.startswith("/start") or text.startswith("/help"):
-        send(chat_id, WELCOME, menu(user_id))
+    if text.startswith("/start"):
+        if not get_lang(user_id):
+            send(chat_id, "🌐 زبان رو انتخاب کن / Choose your language:", lang_keyboard())
+        else:
+            send(chat_id, welcome_text(user_id), menu(user_id))
+        return
+    if text.startswith("/help"):
+        send(chat_id, welcome_text(user_id), menu(user_id))
         return
     if text.startswith("/stats"):
         send_stats(chat_id, user_id)
@@ -598,8 +655,13 @@ def handle_callback(cb):
             send(chat_id, f"مطلب #{mid} از درس «{course}» کاربر {owner} حذف شد و بهش اطلاع داده شد ✅", admin_keyboard())
         else:
             send(chat_id, "این مطلب پیدا نشد 🤷", admin_keyboard())
+    elif data == "lang":
+        send(chat_id, "🌐 زبان رو انتخاب کن / Choose your language:", lang_keyboard())
+    elif data.startswith("setlang:"):
+        set_lang(user_id, data.split(":", 1)[1])
+        send(chat_id, welcome_text(user_id), menu(user_id))
     elif data == "add":
-        send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
+        send(chat_id, t(user_id, "send_material"))
     elif data.startswith("replyto:"):
         if user_id != ADMIN_ID:
             send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
@@ -608,9 +670,9 @@ def handle_callback(cb):
         send(chat_id, "↩️ پاسخت رو بنویس و بفرست؛ بدون اسم تو به کاربر می‌رسه.")
     elif data == "contact":
         pending[f"contact:{user_id}"] = True
-        send(chat_id, "💬 پیامت رو بنویس و بفرست؛ مستقیم به سازنده ربات می‌رسه.")
+        send(chat_id, t(user_id, "contact_prompt"))
     elif data == "help":
-        send(chat_id, WELCOME, menu(user_id))
+        send(chat_id, welcome_text(user_id), menu(user_id))
 
 
 def main():
