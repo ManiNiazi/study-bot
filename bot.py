@@ -93,10 +93,13 @@ def menu(user_id):
     return {"inline_keyboard": rows}
 
 
-WELCOME = ("سلام! 👋 من جزوه‌یارم.\n\n"
-           "📥 هر مطلبی (فایل، عکس، متن، ویس، ویدیو) بفرستی، می‌پرسم مال کدوم درسه و ذخیره‌ش می‌کنم.\n"
-           "📤 هر وقت اسم درس رو بگی یا دکمه‌ش رو بزنی، همه مطالب اون درس رو برات می‌فرستم.\n"
-           "🍇 ارسال خوشه‌ای: چندین فایل رو پشت سر هم بفرست و همه رو یکجا توی یه درس ذخیره کن.")
+WELCOME = ("📚✨ سلام! من جزوه‌یارم ✨📚\n"
+           "━━━━━━━━━━━━━━\n"
+           "📥 هر مطلبی (فایل، عکس، متن، ویس، ویدیو) بفرستی، می‌پرسم مال کدوم درسه و ذخیره‌ش می‌کنم.\n\n"
+           "📤 هر وقت اسم درس رو بگی یا دکمه‌ش رو بزنی، همه مطالب اون درس رو برات می‌فرستم.\n\n"
+           "🍇 ارسال خوشه‌ای: چندین فایل رو پشت سر هم بفرست و همه رو یکجا توی یه درس ذخیره کن.\n"
+           "━━━━━━━━━━━━━━\n"
+           "👇 از منوی زیر شروع کن")
 
 
 def send(chat_id, text, markup=None):
@@ -300,8 +303,14 @@ def handle_message(msg):
         pending.pop(f"contact:{user_id}", None)
         frm_name = frm.get("first_name", "کاربر")
         uname = f" (@{frm['username']})" if frm.get("username") else ""
-        send(ADMIN_ID, f"💬 پیام جدید از {frm_name}{uname} (آیدی: {user_id}):\n\n{text}")
+        send(ADMIN_ID, f"💬 پیام جدید از {frm_name}{uname} (آیدی: {user_id}):\n\n{text}",
+             {"inline_keyboard": [[{"text": "↩️ پاسخ به این پیام", "callback_data": f"replyto:{user_id}"}]]})
         send(chat_id, "پیامت به سازنده رسید ✅ ممنون!", menu(user_id))
+        return
+    if user_id == ADMIN_ID and pending.get("replyto") and text and not text.startswith("/"):
+        target = pending.pop("replyto")
+        send(target, f"💬 پاسخ سازنده:\n\n{text}")
+        send(chat_id, "پاسخت ارسال شد ✅", menu(user_id))
         return
     if text.startswith("/get "):
         redeem_share(chat_id, user_id, text.split(maxsplit=1)[1].strip())
@@ -591,6 +600,12 @@ def handle_callback(cb):
             send(chat_id, "این مطلب پیدا نشد 🤷", admin_keyboard())
     elif data == "add":
         send(chat_id, "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥")
+    elif data.startswith("replyto:"):
+        if user_id != ADMIN_ID:
+            send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
+            return
+        pending["replyto"] = int(data.split(":", 1)[1])
+        send(chat_id, "↩️ پاسخت رو بنویس و بفرست؛ بدون اسم تو به کاربر می‌رسه.")
     elif data == "contact":
         pending[f"contact:{user_id}"] = True
         send(chat_id, "💬 پیامت رو بنویس و بفرست؛ مستقیم به سازنده ربات می‌رسه.")
