@@ -72,6 +72,11 @@ def db():
         conn.execute("ALTER TABLE users ADD COLUMN lang TEXT")
     except Exception:
         pass
+    conn.execute("""CREATE TABLE IF NOT EXISTS shared_courses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, created_by INTEGER, created_at TEXT)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS shared_materials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, course_id INTEGER, user_id INTEGER,
+        sender_name TEXT, kind TEXT, file_id TEXT, text TEXT, caption TEXT, created_at TEXT)""")
     return conn
 
 
@@ -90,20 +95,99 @@ T = {
     "fa": {"add": "➕ افزودن مطلب جدید", "batch": "🍇 ارسال خوشه‌ای", "share": "📤 اشتراک درس",
            "pdf": "📄 خروجی PDF", "delete": "🗑 حذف مطلب", "stats": "📊 آمار", "help": "❓ راهنما",
            "contact": "💬 پیام به سازنده", "admin": "🛠 پنل مدیریت", "lang": "🌐 تغییر زبان",
+           "shared": "🌐 دروس مشترک",
            "welcome": None, "send_material": "مطلب رو بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥",
            "contact_prompt": "💬 پیامت رو بنویس و بفرست؛ مستقیم به سازنده ربات می‌رسه.",
-           "contact_done": "پیامت به سازنده رسید ✅ ممنون!"},
+           "contact_done": "پیامت به سازنده رسید ✅ ممنون!",
+           "saved": "ذخیره شد ✅ {n} مطلب توی درس «{course}».",
+           "saved_hint": "ذخیره شد ✅ {n} مطلب توی درس «{course}».\nهر وقت اسمش رو بگی برات می‌فرستم.",
+           "which_course": "گرفتم ✅ مال کدوم درسه؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+           "album_got": "🖼 آلبومت رو گرفتم ({n} تا). همه مال کدوم درسن؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+           "stats_title": "📊 آمار جزوه‌هات", "stats_total": "مجموع: {total} مطلب در {n} درس",
+           "stats_none": "هنوز مطلبی ذخیره نکردی 📥", "stats_item": "📚 {course} — {n} مطلب",
+           "delete_none": "مطلبی نداری که حذف کنی 🤷", "delete_which_course": "از کدوم درس حذف کنم؟",
+           "delete_which_item": "مطالب درس «{course}» — کدوم رو حذف کنم؟",
+           "delete_all_btn": "⚠️ حذف کل درس «{course}»", "deleted": "حذف شد 🗑",
+           "course_deleted": "کل درس «{course}» حذف شد 🗑",
+           "share_none": "درسی نداری که اشتراک بذاری 🤷", "share_which": "کدوم درس رو اشتراک بذارم؟",
+           "share_code": "📤 کد اشتراک درس «{course}»:\n\n{code}\n\nدوستت توی ربات این رو بفرسته:\n/get {code}",
+           "share_invalid": "این کد اشتراک معتبر نیست 🤷",
+           "share_added": "✅ {n} مطلب از درس «{course}» به جزوه‌هات اضافه شد.",
+           "pdf_none": "درسی نداری 🤷", "pdf_which": "خروجی PDF کدوم درس رو بسازم؟",
+           "pdf_making": "دارم PDF رو می‌سازم... ⏳",
+           "pdf_no_material": "برای خروجی PDF مطلب تصویری/متنی توی این درس نیست 🤷",
+           "pdf_caption": "📄 خروجی PDF درس {course} ({n} صفحه)", "pdf_done": "PDF آماده شد ✅",
+           "batch_on": "🍇 حالت ارسال خوشه‌ای روشن شد!\nهر چند تا فایل، عکس، متن، ویس یا ویدیو می‌خوای پشت سر هم بفرست.\nوقتی تموم شد دکمه «تموم شد» رو بزن تا بپرسم مال کدوم درسه.",
+           "batch_got": "🍇 گرفتم ({n} تا شد). بازم بفرست یا «تموم شد» رو بزن.",
+           "batch_which": "🍇 {n} مطلب گرفتم. همه مال کدوم درسن؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+           "batch_empty": "چیزی نفرستادی که 🤷", "cancelled": "لغو شد ❌",
+           "done_btn": "✅ تموم شد، ذخیره کن", "cancel_btn": "❌ لغو",
+           "course_materials": "📚 مطالب درس «{course}» ({n} تا):", "done": "تموم شد ✅",
+           "no_material_course": "برای درس «{course}» مطلبی ندارم 🤷",
+           "unsupported": "این نوع پیام رو نمی‌تونم ذخیره کنم 🙏 فایل، عکس، متن، ویس یا ویدیو بفرست.",
+           "banned": "دسترسی شما به ربات مسدود شده است 🚫",
+           "creator_reply": "💬 پاسخ سازنده:\n\n{text}",
+           "admin_deleted_all": "🗑 همه مطالب شما توسط مدیر حذف شد.",
+           "admin_deleted_item": "🗑 یکی از مطالب شما توسط مدیر حذف شد.\nدرس: «{course}» | نوع: {kind}",
+           "shared_title": "🌐 دروس مشترک — یه درس رو انتخاب کن:",
+           "shared_none": "هنوز درس مشترکی ساخته نشده 🤷",
+           "shared_add_btn": "➕ افزودن مطلب به این درس",
+           "shared_add_prompt": "مطلب رو برای درس مشترک «{course}» بفرست (فایل، عکس، متن، ویس یا ویدیو) 📥\nهمه می‌تونن ببیننش و اسمت کنارش میاد.",
+           "shared_saved": "✅ مطلبت توی درس مشترک «{course}» ذخیره شد.",
+           "shared_materials": "🌐 مطالب درس مشترک «{course}» ({n} تا):",
+           "shared_empty": "توی درس مشترک «{course}» هنوز مطلبی نیست. اولین نفر باش و یه مطلب اضافه کن 👇",
+           "shared_from": "👤 {name}", "admin_only": "این بخش فقط برای مدیر رباته 🔒"},
     "en": {"add": "➕ Add material", "batch": "🍇 Batch upload", "share": "📤 Share course",
            "pdf": "📄 PDF export", "delete": "🗑 Delete", "stats": "📊 Stats", "help": "❓ Help",
            "contact": "💬 Message the creator", "admin": "🛠 Admin panel", "lang": "🌐 Change language",
+           "shared": "🌐 Shared courses",
            "welcome": ("📚✨ Hi! I'm JozvehYar ✨📚\n━━━━━━━━━━━━━━\n"
                        "📥 Send me any material (file, photo, text, voice, video) and I'll ask which course it belongs to and save it.\n\n"
                        "📤 Whenever you type a course name or tap its button, I'll send you all its materials.\n\n"
                        "🍇 Batch upload: send many files in a row and save them all into one course.\n"
+                       "🌐 Shared courses: public courses everyone can view and add materials to.\n"
                        "━━━━━━━━━━━━━━\n👇 Start from the menu below"),
            "send_material": "Send the material (file, photo, text, voice or video) 📥",
            "contact_prompt": "💬 Write your message and send it; it goes straight to the bot's creator.",
-           "contact_done": "Your message reached the creator ✅ Thanks!"},
+           "contact_done": "Your message reached the creator ✅ Thanks!",
+           "saved": "Saved ✅ {n} material(s) in course \"{course}\".",
+           "saved_hint": "Saved ✅ {n} material(s) in course \"{course}\".\nType its name anytime and I'll send them back.",
+           "which_course": "Got it ✅ Which course is it for? Type the course name or pick a button:",
+           "album_got": "🖼 Got your album ({n} items). Which course are they all for? Type the course name or pick a button:",
+           "stats_title": "📊 Your materials", "stats_total": "Total: {total} materials in {n} courses",
+           "stats_none": "You haven't saved any materials yet 📥", "stats_item": "📚 {course} — {n} materials",
+           "delete_none": "You have nothing to delete 🤷", "delete_which_course": "Delete from which course?",
+           "delete_which_item": "Materials of \"{course}\" — which one should I delete?",
+           "delete_all_btn": "⚠️ Delete whole course \"{course}\"", "deleted": "Deleted 🗑",
+           "course_deleted": "Whole course \"{course}\" deleted 🗑",
+           "share_none": "You have no course to share 🤷", "share_which": "Which course should I share?",
+           "share_code": "📤 Share code for \"{course}\":\n\n{code}\n\nYour friend sends this in the bot:\n/get {code}",
+           "share_invalid": "This share code is not valid 🤷",
+           "share_added": "✅ {n} materials from \"{course}\" were added to your materials.",
+           "pdf_none": "You have no courses 🤷", "pdf_which": "PDF export of which course?",
+           "pdf_making": "Building your PDF... ⏳",
+           "pdf_no_material": "This course has no photo/text material for a PDF 🤷",
+           "pdf_caption": "📄 PDF export of {course} ({n} pages)", "pdf_done": "Your PDF is ready ✅",
+           "batch_on": "🍇 Batch upload is on!\nSend as many files, photos, texts, voices or videos as you like, one after another.\nTap \"Done\" when finished and I'll ask which course they belong to.",
+           "batch_got": "🍇 Got it ({n} so far). Send more or tap \"Done\".",
+           "batch_which": "🍇 Got {n} materials. Which course are they all for? Type the course name or pick a button:",
+           "batch_empty": "You didn't send anything 🤷", "cancelled": "Cancelled ❌",
+           "done_btn": "✅ Done, save", "cancel_btn": "❌ Cancel",
+           "course_materials": "📚 Materials of \"{course}\" ({n}):", "done": "Done ✅",
+           "no_material_course": "I have no materials for \"{course}\" 🤷",
+           "unsupported": "I can't save this kind of message 🙏 Send a file, photo, text, voice or video.",
+           "banned": "Your access to this bot has been blocked 🚫",
+           "creator_reply": "💬 Creator's reply:\n\n{text}",
+           "admin_deleted_all": "🗑 All your materials were deleted by the admin.",
+           "admin_deleted_item": "🗑 One of your materials was deleted by the admin.\nCourse: \"{course}\" | Type: {kind}",
+           "shared_title": "🌐 Shared courses — pick one:",
+           "shared_none": "No shared courses yet 🤷",
+           "shared_add_btn": "➕ Add material to this course",
+           "shared_add_prompt": "Send your material for the shared course \"{course}\" (file, photo, text, voice or video) 📥\nEveryone can see it and your name will be shown with it.",
+           "shared_saved": "✅ Your material was saved in the shared course \"{course}\".",
+           "shared_materials": "🌐 Shared course \"{course}\" materials ({n}):",
+           "shared_empty": "The shared course \"{course}\" has no materials yet. Be the first to add one 👇",
+           "shared_from": "👤 {name}", "admin_only": "This section is for the bot admin only 🔒"},
 }
 
 
@@ -132,8 +216,9 @@ def menu(user_id):
     rows.append([{"text": t(user_id, "delete"), "callback_data": "delete"},
                  {"text": t(user_id, "stats"), "callback_data": "stats"},
                  {"text": t(user_id, "help"), "callback_data": "help"}])
-    rows.append([{"text": t(user_id, "contact"), "callback_data": "contact"},
-                 {"text": t(user_id, "lang"), "callback_data": "lang"}])
+    rows.append([{"text": t(user_id, "shared"), "callback_data": "pub"},
+                 {"text": t(user_id, "contact"), "callback_data": "contact"}])
+    rows.append([{"text": t(user_id, "lang"), "callback_data": "lang"}])
     if user_id == ADMIN_ID:
         rows.append([{"text": t(user_id, "admin"), "callback_data": "adm:stats"}])
     return {"inline_keyboard": rows}
@@ -149,6 +234,7 @@ WELCOME = ("📚✨ سلام! من جزوه‌یارم ✨📚\n"
            "📥 هر مطلبی (فایل، عکس، متن، ویس، ویدیو) بفرستی، می‌پرسم مال کدوم درسه و ذخیره‌ش می‌کنم.\n\n"
            "📤 هر وقت اسم درس رو بگی یا دکمه‌ش رو بزنی، همه مطالب اون درس رو برات می‌فرستم.\n\n"
            "🍇 ارسال خوشه‌ای: چندین فایل رو پشت سر هم بفرست و همه رو یکجا توی یه درس ذخیره کن.\n"
+           "🌐 دروس مشترک: درس‌های عمومی که همه می‌تونن مطالبش رو ببینن و بهش مطلب اضافه کنن.\n"
            "━━━━━━━━━━━━━━\n"
            "👇 از منوی زیر شروع کن")
 
@@ -179,9 +265,9 @@ def send_course(chat_id, user_id, course):
         items = c.execute("SELECT kind, file_id, text, caption FROM materials WHERE user_id=? AND course=? ORDER BY id",
                           (user_id, course)).fetchall()
     if not items:
-        send(chat_id, f"برای درس «{course}» مطلبی ندارم 🤷", menu(user_id))
+        send(chat_id, t(user_id, "no_material_course").format(course=course), menu(user_id))
         return
-    send(chat_id, f"📚 مطالب درس «{course}» ({len(items)} تا):")
+    send(chat_id, t(user_id, "course_materials").format(course=course, n=len(items)))
     methods = {"document": "sendDocument", "photo": "sendPhoto", "voice": "sendVoice",
                "video": "sendVideo", "audio": "sendAudio"}
     fields = {"document": "document", "photo": "photo", "voice": "voice",
@@ -194,7 +280,7 @@ def send_course(chat_id, user_id, course):
             if caption:
                 params["caption"] = caption
             api(methods[kind], **params)
-    send(chat_id, "تموم شد ✅", menu(user_id))
+    send(chat_id, t(user_id, "done"), menu(user_id))
 
 
 def extract(msg):
@@ -227,7 +313,7 @@ def finish_album(chat_id, user_id, gid):
     if not items:
         return
     rows = [[{"text": f"📚 {c}", "callback_data": f"save:{i}"}] for i, (c, _) in enumerate(courses(user_id))]
-    send(chat_id, f"🖼 آلبومت رو گرفتم ({len(items)} تا). همه مال کدوم درسن؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+    send(chat_id, t(user_id, "album_got").format(n=len(items)),
          {"inline_keyboard": rows} if rows else None)
 
 
@@ -235,20 +321,97 @@ def send_stats(chat_id, user_id):
     rows = courses(user_id)
     total = sum(n for _, n in rows)
     if not rows:
-        send(chat_id, "هنوز مطلبی ذخیره نکردی 📥", menu(user_id))
+        send(chat_id, t(user_id, "stats_none"), menu(user_id))
         return
-    lines = [f"📊 آمار جزوه‌هات", f"مجموع: {total} مطلب در {len(rows)} درس", ""]
-    lines += [f"📚 {c} — {n} مطلب" for c, n in rows]
+    lines = [t(user_id, "stats_title"), t(user_id, "stats_total").format(total=total, n=len(rows)), ""]
+    lines += [t(user_id, "stats_item").format(course=c, n=n) for c, n in rows]
     send(chat_id, "\n".join(lines), menu(user_id))
 
 
 def send_delete_menu(chat_id, user_id):
     rows = courses(user_id)
     if not rows:
-        send(chat_id, "مطلبی نداری که حذف کنی 🤷", menu(user_id))
+        send(chat_id, t(user_id, "delete_none"), menu(user_id))
         return
     keyboard = [[{"text": f"🗑 {c} ({n})", "callback_data": f"delcourse:{i}"}] for i, (c, n) in enumerate(rows)]
-    send(chat_id, "از کدوم درس حذف کنم؟", {"inline_keyboard": keyboard})
+    send(chat_id, t(user_id, "delete_which_course"), {"inline_keyboard": keyboard})
+
+
+def shared_courses_list():
+    with db() as c:
+        return c.execute("SELECT sc.id, sc.name, COUNT(sm.id) FROM shared_courses sc "
+                         "LEFT JOIN shared_materials sm ON sm.course_id=sc.id "
+                         "GROUP BY sc.id ORDER BY sc.id").fetchall()
+
+
+def shared_course_name(course_id):
+    with db() as c:
+        row = c.execute("SELECT name FROM shared_courses WHERE id=?", (course_id,)).fetchone()
+    return row[0] if row else None
+
+
+def send_shared_list(chat_id, user_id):
+    rows = shared_courses_list()
+    if not rows:
+        send(chat_id, t(user_id, "shared_none"), menu(user_id))
+        return
+    keyboard = [[{"text": f"🌐 {name} ({n})", "callback_data": f"pubc:{cid}"}] for cid, name, n in rows]
+    send(chat_id, t(user_id, "shared_title"), {"inline_keyboard": keyboard})
+
+
+def send_shared_course(chat_id, user_id, course_id):
+    name = shared_course_name(course_id)
+    if name is None:
+        send_shared_list(chat_id, user_id)
+        return
+    with db() as c:
+        items = c.execute("SELECT sender_name, kind, file_id, text, caption FROM shared_materials "
+                          "WHERE course_id=? ORDER BY id", (course_id,)).fetchall()
+    add_btn = {"inline_keyboard": [[{"text": t(user_id, "shared_add_btn"),
+                                     "callback_data": f"pubadd:{course_id}"}]]}
+    if not items:
+        send(chat_id, t(user_id, "shared_empty").format(course=name), add_btn)
+        return
+    send(chat_id, t(user_id, "shared_materials").format(course=name, n=len(items)))
+    methods = {"document": "sendDocument", "photo": "sendPhoto", "voice": "sendVoice",
+               "video": "sendVideo", "audio": "sendAudio"}
+    for sender, kind, file_id, text_v, caption in items:
+        header = t(user_id, "shared_from").format(name=sender or "-")
+        if kind == "text":
+            send(chat_id, header)
+            send_text_material(chat_id, text_v)
+        else:
+            params = {"chat_id": chat_id, kind: file_id,
+                      "caption": f"{header}\n{caption}" if caption else header}
+            api(methods[kind], **params)
+    send(chat_id, t(user_id, "done"), add_btn)
+
+
+def save_shared(user_id, sender_name, course_id, data):
+    kind, file_id, text_v, caption = data
+    with db() as c:
+        c.execute("INSERT INTO shared_materials (course_id, user_id, sender_name, kind, file_id, text, caption, created_at) "
+                  "VALUES (?,?,?,?,?,?,?,?)",
+                  (course_id, user_id, sender_name, kind, file_id, text_v, caption,
+                   datetime.now().isoformat(timespec="seconds")))
+
+
+def finish_pub_album(chat_id, user_id, gid):
+    albums.pop(gid, None)
+    course_id = pending.pop(f"pubadd:{user_id}", None)
+    items = pending.pop(f"pubitems:{user_id}", [])
+    if course_id is None or not items:
+        return
+    name = shared_course_name(course_id)
+    if name is None:
+        send_shared_list(chat_id, user_id)
+        return
+    with db() as c:
+        row = c.execute("SELECT name FROM users WHERE user_id=?", (user_id,)).fetchone()
+    sender = row[0] if row and row[0] else str(user_id)
+    for data in items:
+        save_shared(user_id, sender, course_id, data)
+    send(chat_id, t(user_id, "shared_saved").format(course=name), menu(user_id))
 
 
 def admin_keyboard():
@@ -257,6 +420,8 @@ def admin_keyboard():
          {"text": "👥 لیست کاربران", "callback_data": "adm:users"}],
         [{"text": "📢 پیام همگانی", "callback_data": "adm:broadcast"},
          {"text": "📦 بکاپ همه مطالب", "callback_data": "adm:backup"}],
+        [{"text": "🌐 ساخت درس مشترک", "callback_data": "adm:pubnew"},
+         {"text": "🌐 مدیریت دروس مشترک", "callback_data": "adm:publist"}],
     ]}
 
 
@@ -268,7 +433,7 @@ def redeem_share(chat_id, user_id, code):
     with db() as c:
         row = c.execute("SELECT owner_id, course FROM shares WHERE code=?", (code,)).fetchone()
         if not row:
-            send(chat_id, "این کد اشتراک معتبر نیست 🤷", menu(user_id))
+            send(chat_id, t(user_id, "share_invalid"), menu(user_id))
             return
         owner, course = row
         items = c.execute("SELECT kind, file_id, text, caption FROM materials WHERE user_id=? AND course=? ORDER BY id",
@@ -276,7 +441,7 @@ def redeem_share(chat_id, user_id, code):
         for kind, file_id, text_v, caption in items:
             c.execute("INSERT INTO materials (user_id, course, kind, file_id, text, caption, created_at) VALUES (?,?,?,?,?,?,?)",
                       (user_id, course, kind, file_id, text_v, caption, datetime.now().isoformat(timespec="seconds")))
-    send(chat_id, f"✅ {len(items)} مطلب از درس «{course}» به جزوه‌هات اضافه شد.", menu(user_id))
+    send(chat_id, t(user_id, "share_added").format(n=len(items), course=course), menu(user_id))
 
 
 def export_pdf(chat_id, user_id, course):
@@ -307,7 +472,7 @@ def export_pdf(chat_id, user_id, course):
                 y += 40
             pages.append(img)
     if not pages:
-        send(chat_id, "برای خروجی PDF مطلب تصویری/متنی توی این درس نیست 🤷", menu(user_id))
+        send(chat_id, t(user_id, "pdf_no_material"), menu(user_id))
         return
     with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
         pages[0].save(tmp.name, save_all=True, append_images=pages[1:])
@@ -315,11 +480,11 @@ def export_pdf(chat_id, user_id, course):
     with open(pdf_path, "rb") as f:
         _client.post(f"{API}/sendDocument",
                      data={"chat_id": str(chat_id),
-                           "caption": f"📄 خروجی PDF درس {course} ({len(pages)} صفحه)"},
+                           "caption": t(user_id, "pdf_caption").format(course=course, n=len(pages))},
                      files={"document": (f"{course}.pdf", f, "application/pdf")},
                      timeout=120)
     os.unlink(pdf_path)
-    send(chat_id, "PDF آماده شد ✅", menu(user_id))
+    send(chat_id, t(user_id, "pdf_done"), menu(user_id))
 
 
 def handle_message(msg):
@@ -335,7 +500,14 @@ def handle_message(msg):
     with db() as c:
         banned = c.execute("SELECT 1 FROM banned WHERE user_id=?", (user_id,)).fetchone()
     if banned and user_id != ADMIN_ID:
-        send(chat_id, "دسترسی شما به ربات مسدود شده است 🚫")
+        send(chat_id, t(user_id, "banned"))
+        return
+    if user_id == ADMIN_ID and admin_state.get(user_id) == "pubnew" and text and not text.startswith("/"):
+        admin_state.pop(user_id, None)
+        with db() as c:
+            c.execute("INSERT INTO shared_courses (name, created_by, created_at) VALUES (?,?,?)",
+                      (text.strip(), user_id, datetime.now().isoformat(timespec="seconds")))
+        send(chat_id, f"🌐 درس مشترک «{text.strip()}» ساخته شد ✅", admin_keyboard())
         return
     if user_id == ADMIN_ID and admin_state.get(user_id) == "broadcast" and text and not text.startswith("/"):
         admin_state.pop(user_id, None)
@@ -360,7 +532,7 @@ def handle_message(msg):
         return
     if user_id == ADMIN_ID and pending.get("replyto") and text and not text.startswith("/"):
         target = pending.pop("replyto")
-        send(target, f"💬 پاسخ سازنده:\n\n{text}")
+        send(target, t(target, "creator_reply").format(text=text))
         send(chat_id, "پاسخت ارسال شد ✅", menu(user_id))
         return
     if text.startswith("/get "):
@@ -373,9 +545,11 @@ def handle_message(msg):
         if user_id == ADMIN_ID:
             send_admin(chat_id)
         else:
-            send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
+            send(chat_id, t(user_id, "admin_only"))
         return
     if text.startswith("/start"):
+        pending.pop(f"pubadd:{user_id}", None)
+        pending.pop(f"pubitems:{user_id}", None)
         if not get_lang(user_id):
             send(chat_id, "🌐 زبان رو انتخاب کن / Choose your language:", lang_keyboard())
         else:
@@ -389,6 +563,31 @@ def handle_message(msg):
         return
     if text.startswith("/delete"):
         send_delete_menu(chat_id, user_id)
+        return
+    # Adding a material to a shared course?
+    if pending.get(f"pubadd:{user_id}") is not None and not text.startswith("/"):
+        course_id = pending[f"pubadd:{user_id}"]
+        data = extract(msg)
+        if not data:
+            send(chat_id, t(user_id, "unsupported"))
+            return
+        if msg.get("media_group_id"):
+            pending.setdefault(f"pubitems:{user_id}", []).append(data)
+            gid = msg["media_group_id"]
+            entry = albums.get(gid)
+            if entry and entry.get("timer"):
+                entry["timer"].cancel()
+            timer = threading.Timer(2.0, finish_pub_album, args=(chat_id, user_id, gid))
+            albums[gid] = {"timer": timer}
+            timer.start()
+            return
+        pending.pop(f"pubadd:{user_id}", None)
+        name = shared_course_name(course_id)
+        if name is None:
+            send_shared_list(chat_id, user_id)
+            return
+        save_shared(user_id, frm.get("first_name", "") or str(user_id), course_id, data)
+        send(chat_id, t(user_id, "shared_saved").format(course=name), menu(user_id))
         return
     # Album (media group) -> auto batch
     if msg.get("media_group_id"):
@@ -406,21 +605,21 @@ def handle_message(msg):
     if text.startswith("/batch"):
         batch_mode.add(user_id)
         pending[user_id] = []
-        send(chat_id, "🍇 حالت ارسال خوشه‌ای روشن شد!\nهر چند تا فایل، عکس، متن، ویس یا ویدیو می‌خوای پشت سر هم بفرست.\nوقتی تموم شد دکمه «تموم شد» رو بزن تا بپرسم مال کدوم درسه.",
-             {"inline_keyboard": [[{"text": "✅ تموم شد، ذخیره کن", "callback_data": "batch_done"},
-                                    {"text": "❌ لغو", "callback_data": "batch_cancel"}]]})
+        send(chat_id, t(user_id, "batch_on"),
+             {"inline_keyboard": [[{"text": t(user_id, "done_btn"), "callback_data": "batch_done"},
+                                    {"text": t(user_id, "cancel_btn"), "callback_data": "batch_cancel"}]]})
         return
     if user_id in batch_mode:
         data = extract(msg)
         if data and not (data[0] == "text" and data[2].startswith("/")):
             pending.setdefault(user_id, []).append(data)
-            send(chat_id, f"🍇 گرفتم ({len(pending[user_id])} تا شد). بازم بفرست یا «تموم شد» رو بزن.",
-                 {"inline_keyboard": [[{"text": "✅ تموم شد، ذخیره کن", "callback_data": "batch_done"},
-                                        {"text": "❌ لغو", "callback_data": "batch_cancel"}]]})
+            send(chat_id, t(user_id, "batch_got").format(n=len(pending[user_id])),
+                 {"inline_keyboard": [[{"text": t(user_id, "done_btn"), "callback_data": "batch_done"},
+                                        {"text": t(user_id, "cancel_btn"), "callback_data": "batch_cancel"}]]})
             return
     if text.startswith("/courses"):
         rows = courses(user_id)
-        send(chat_id, "\n".join(f"📚 {c} — {n} مطلب" for c, n in rows) or "هنوز مطلبی ذخیره نکردی 📥",
+        send(chat_id, "\n".join(t(user_id, "stats_item").format(course=c, n=n) for c, n in rows) or t(user_id, "stats_none"),
              menu(user_id))
         return
     # Waiting for a course name?
@@ -428,7 +627,7 @@ def handle_message(msg):
         items = pending.pop(user_id)
         for data in items:
             save(user_id, text, data)
-        send(chat_id, f"ذخیره شد ✅ {len(items)} مطلب توی درس «{text.strip()}».\nهر وقت اسمش رو بگی برات می‌فرستم.",
+        send(chat_id, t(user_id, "saved_hint").format(n=len(items), course=text.strip()),
              menu(user_id))
         return
     # Course name request?
@@ -437,11 +636,11 @@ def handle_message(msg):
         return
     data = extract(msg)
     if not data:
-        send(chat_id, "این نوع پیام رو نمی‌تونم ذخیره کنم 🙏 فایل، عکس، متن، ویس یا ویدیو بفرست.")
+        send(chat_id, t(user_id, "unsupported"))
         return
     pending[user_id] = [data]
     rows = [[{"text": f"📚 {c}", "callback_data": f"save:{i}"}] for i, (c, _) in enumerate(courses(user_id))]
-    send(chat_id, "گرفتم ✅ مال کدوم درسه؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+    send(chat_id, t(user_id, "which_course"),
          {"inline_keyboard": rows} if rows else None)
 
 
@@ -463,27 +662,27 @@ def handle_callback(cb):
         if items:
             for item in items:
                 save(user_id, course, item)
-            send(chat_id, f"ذخیره شد ✅ {len(items)} مطلب توی درس «{course}».", menu(user_id))
+            send(chat_id, t(user_id, "saved").format(n=len(items), course=course), menu(user_id))
     elif data == "batch":
         batch_mode.add(user_id)
         pending[user_id] = []
-        send(chat_id, "🍇 حالت ارسال خوشه‌ای روشن شد!\nهر چند تا فایل، عکس، متن، ویس یا ویدیو می‌خوای پشت سر هم بفرست.\nوقتی تموم شد دکمه «تموم شد» رو بزن.",
-             {"inline_keyboard": [[{"text": "✅ تموم شد، ذخیره کن", "callback_data": "batch_done"},
-                                    {"text": "❌ لغو", "callback_data": "batch_cancel"}]]})
+        send(chat_id, t(user_id, "batch_on"),
+             {"inline_keyboard": [[{"text": t(user_id, "done_btn"), "callback_data": "batch_done"},
+                                    {"text": t(user_id, "cancel_btn"), "callback_data": "batch_cancel"}]]})
     elif data == "batch_done":
         batch_mode.discard(user_id)
         items = pending.get(user_id, [])
         if not items:
             pending.pop(user_id, None)
-            send(chat_id, "چیزی نفرستادی که 🤷", menu(user_id))
+            send(chat_id, t(user_id, "batch_empty"), menu(user_id))
         else:
             rows = [[{"text": f"📚 {c}", "callback_data": f"save:{i}"}] for i, (c, _) in enumerate(courses(user_id))]
-            send(chat_id, f"🍇 {len(items)} مطلب گرفتم. همه مال کدوم درسن؟ اسم درس رو بنویس یا از دکمه‌ها انتخاب کن:",
+            send(chat_id, t(user_id, "batch_which").format(n=len(items)),
                  {"inline_keyboard": rows} if rows else None)
     elif data == "batch_cancel":
         batch_mode.discard(user_id)
         pending.pop(user_id, None)
-        send(chat_id, "لغو شد ❌", menu(user_id))
+        send(chat_id, t(user_id, "cancelled"), menu(user_id))
     elif data == "delete":
         send_delete_menu(chat_id, user_id)
     elif data == "stats":
@@ -497,23 +696,23 @@ def handle_callback(cb):
                 items = c.execute("SELECT id, kind, text, caption FROM materials WHERE user_id=? AND course=? ORDER BY id",
                                   (user_id, course)).fetchall()
             keyboard = [[{"text": f"🗑 {kind} #{mid}", "callback_data": f"delitem:{mid}"}] for mid, kind, _t, _c in items]
-            keyboard.append([{"text": f"⚠️ حذف کل درس «{course}»", "callback_data": f"delall:{idx}"}])
-            send(chat_id, f"مطالب درس «{course}» — کدوم رو حذف کنم؟", {"inline_keyboard": keyboard})
+            keyboard.append([{"text": t(user_id, "delete_all_btn").format(course=course), "callback_data": f"delall:{idx}"}])
+            send(chat_id, t(user_id, "delete_which_item").format(course=course), {"inline_keyboard": keyboard})
     elif data.startswith("delitem:"):
         mid = int(data.split(":", 1)[1])
         with db() as c:
             c.execute("DELETE FROM materials WHERE id=? AND user_id=?", (mid, user_id))
-        send(chat_id, "حذف شد 🗑", menu(user_id))
+        send(chat_id, t(user_id, "deleted"), menu(user_id))
     elif data.startswith("delall:"):
         idx = int(data.split(":", 1)[1])
         names = [c for c, _ in courses(user_id)]
         if 0 <= idx < len(names):
             with db() as c:
                 c.execute("DELETE FROM materials WHERE user_id=? AND course=?", (user_id, names[idx]))
-            send(chat_id, f"کل درس «{names[idx]}» حذف شد 🗑", menu(user_id))
+            send(chat_id, t(user_id, "course_deleted").format(course=names[idx]), menu(user_id))
     elif data.startswith("adm:"):
         if user_id != ADMIN_ID:
-            send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
+            send(chat_id, t(user_id, "admin_only"))
             return
         action = data.split(":", 1)[1]
         if action == "stats":
@@ -539,6 +738,50 @@ def handle_callback(cb):
             for uid, course, kind, text_v, caption, created in rows:
                 lines.append(f"[{uid}] {course} | {kind} | {text_v or caption or ''} | {created}")
             send(chat_id, "\n".join(lines)[:4000], admin_keyboard())
+        elif action == "broadcast":
+            admin_state[user_id] = "broadcast"
+            send(chat_id, "📢 متن پیام همگانی رو بفرست:")
+        elif action == "pubnew":
+            admin_state[user_id] = "pubnew"
+            send(chat_id, "🌐 اسم درس مشترک جدید رو بنویس و بفرست:")
+        elif action == "publist":
+            rows = shared_courses_list()
+            if not rows:
+                send(chat_id, "هنوز درس مشترکی ساخته نشده 🤷", admin_keyboard())
+            else:
+                keyboard = [[{"text": f"🌐 {name} ({n} مطلب)", "callback_data": f"admpub:{cid}"}]
+                            for cid, name, n in rows]
+                send(chat_id, "🌐 دروس مشترک — کدوم رو مدیریت کنم؟", {"inline_keyboard": keyboard})
+    elif data.startswith("admpubdelcourse:"):
+        if user_id != ADMIN_ID:
+            return
+        cid = int(data.split(":", 1)[1])
+        name = shared_course_name(cid)
+        with db() as c:
+            c.execute("DELETE FROM shared_materials WHERE course_id=?", (cid,))
+            c.execute("DELETE FROM shared_courses WHERE id=?", (cid,))
+        send(chat_id, f"🌐 درس مشترک «{name}» و همه مطالبش حذف شد 🗑", admin_keyboard())
+    elif data.startswith("admpubdel:"):
+        if user_id != ADMIN_ID:
+            return
+        mid = int(data.split(":", 1)[1])
+        with db() as c:
+            c.execute("DELETE FROM shared_materials WHERE id=?", (mid,))
+        send(chat_id, f"مطلب مشترک #{mid} حذف شد 🗑", admin_keyboard())
+    elif data.startswith("admpub:"):
+        if user_id != ADMIN_ID:
+            return
+        cid = int(data.split(":", 1)[1])
+        name = shared_course_name(cid)
+        with db() as c:
+            items = c.execute("SELECT id, sender_name, kind FROM shared_materials WHERE course_id=? ORDER BY id",
+                              (cid,)).fetchall()
+        keyboard = [[{"text": f"🗑 {sender or '-'} | {kind} #{mid}", "callback_data": f"admpubdel:{mid}"}]
+                    for mid, sender, kind in items]
+        keyboard.append([{"text": f"⚠️ حذف کل درس مشترک «{name}»", "callback_data": f"admpubdelcourse:{cid}"}])
+        keyboard.append([{"text": "🔙 برگشت", "callback_data": "adm:publist"}])
+        send(chat_id, f"🌐 درس مشترک «{name}» ({len(items)} مطلب) — کدوم مطلب رو پاک کنم؟",
+             {"inline_keyboard": keyboard})
     elif data.startswith("admuser:"):
         if user_id != ADMIN_ID:
             return
@@ -575,17 +818,17 @@ def handle_callback(cb):
         with db() as c:
             c.execute("DELETE FROM materials WHERE user_id=?", (target,))
         try:
-            send(target, "🗑 همه مطالب شما توسط مدیر حذف شد.")
+            send(target, t(target, "admin_deleted_all"))
         except Exception:
             pass
         send(chat_id, f"همه مطالب کاربر {target} حذف شد و بهش اطلاع داده شد 🗑", admin_keyboard())
     elif data == "share":
         rows = courses(user_id)
         if not rows:
-            send(chat_id, "درسی نداری که اشتراک بذاری 🤷", menu(user_id))
+            send(chat_id, t(user_id, "share_none"), menu(user_id))
         else:
             keyboard = [[{"text": f"📤 {c} ({n})", "callback_data": f"sharecourse:{i}"}] for i, (c, n) in enumerate(rows)]
-            send(chat_id, "کدوم درس رو اشتراک بذارم؟", {"inline_keyboard": keyboard})
+            send(chat_id, t(user_id, "share_which"), {"inline_keyboard": keyboard})
     elif data.startswith("sharecourse:"):
         import secrets, string
         idx = int(data.split(":", 1)[1])
@@ -595,25 +838,20 @@ def handle_callback(cb):
             with db() as c:
                 c.execute("INSERT INTO shares (code, owner_id, course, created_at) VALUES (?,?,?,?)",
                           (code, user_id, names[idx], datetime.now().isoformat(timespec="seconds")))
-            send(chat_id, f"📤 کد اشتراک درس «{names[idx]}»:\n\n{code}\n\nدوستت توی ربات این رو بفرسته:\n/get {code}", menu(user_id))
+            send(chat_id, t(user_id, "share_code").format(course=names[idx], code=code), menu(user_id))
     elif data == "pdf":
         rows = courses(user_id)
         if not rows:
-            send(chat_id, "درسی نداری 🤷", menu(user_id))
+            send(chat_id, t(user_id, "pdf_none"), menu(user_id))
         else:
             keyboard = [[{"text": f"📄 {c} ({n})", "callback_data": f"pdfcourse:{i}"}] for i, (c, n) in enumerate(rows)]
-            send(chat_id, "خروجی PDF کدوم درس رو بسازم؟", {"inline_keyboard": keyboard})
+            send(chat_id, t(user_id, "pdf_which"), {"inline_keyboard": keyboard})
     elif data.startswith("pdfcourse:"):
         idx = int(data.split(":", 1)[1])
         names = [c for c, _ in courses(user_id)]
         if 0 <= idx < len(names):
-            send(chat_id, "دارم PDF رو می‌سازم... ⏳")
+            send(chat_id, t(user_id, "pdf_making"))
             _pool.submit(export_pdf, chat_id, user_id, names[idx])
-    elif data == "adm:broadcast":
-        if user_id != ADMIN_ID:
-            return
-        admin_state[user_id] = "broadcast"
-        send(chat_id, "📢 متن پیام همگانی رو بفرست:")
     elif data.startswith("admbantoggle:"):
         if user_id != ADMIN_ID:
             return
@@ -649,12 +887,24 @@ def handle_callback(cb):
         if row:
             owner, course, kind = row
             try:
-                send(owner, f"🗑 یکی از مطالب شما توسط مدیر حذف شد.\nدرس: «{course}» | نوع: {kind}")
+                send(owner, t(owner, "admin_deleted_item").format(course=course, kind=kind))
             except Exception:
                 pass
             send(chat_id, f"مطلب #{mid} از درس «{course}» کاربر {owner} حذف شد و بهش اطلاع داده شد ✅", admin_keyboard())
         else:
             send(chat_id, "این مطلب پیدا نشد 🤷", admin_keyboard())
+    elif data == "pub":
+        send_shared_list(chat_id, user_id)
+    elif data.startswith("pubc:"):
+        send_shared_course(chat_id, user_id, int(data.split(":", 1)[1]))
+    elif data.startswith("pubadd:"):
+        cid = int(data.split(":", 1)[1])
+        name = shared_course_name(cid)
+        if name is None:
+            send_shared_list(chat_id, user_id)
+        else:
+            pending[f"pubadd:{user_id}"] = cid
+            send(chat_id, t(user_id, "shared_add_prompt").format(course=name))
     elif data == "lang":
         send(chat_id, "🌐 زبان رو انتخاب کن / Choose your language:", lang_keyboard())
     elif data.startswith("setlang:"):
@@ -664,7 +914,7 @@ def handle_callback(cb):
         send(chat_id, t(user_id, "send_material"))
     elif data.startswith("replyto:"):
         if user_id != ADMIN_ID:
-            send(chat_id, "این بخش فقط برای مدیر رباته 🔒")
+            send(chat_id, t(user_id, "admin_only"))
             return
         pending["replyto"] = int(data.split(":", 1)[1])
         send(chat_id, "↩️ پاسخت رو بنویس و بفرست؛ بدون اسم تو به کاربر می‌رسه.")
