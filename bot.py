@@ -136,7 +136,7 @@ T = {
            "shared_saved": "✅ مطلبت توی درس مشترک «{course}» ذخیره شد.",
            "shared_materials": "🌐 مطالب درس مشترک «{course}» ({n} تا):",
            "shared_empty": "توی درس مشترک «{course}» هنوز مطلبی نیست. اولین نفر باش و یه مطلب اضافه کن 👇",
-           "shared_from": "👤 {name}", "admin_only": "این بخش فقط برای مدیر رباته 🔒"},
+           "shared_from": "👤 {name}", "admin_only": "این بخش فقط برای مدیر رباته 🔒", "shared_pick": "🌐 درس مشترک «{course}» — {n} مطلب. هر کدوم رو لازم داری بزن تا همونو بفرستم:", "prev_btn": "⬅️ قبلی", "next_btn": "بعدی ➡️", "page_info": "صفحه {page} از {pages}"},
     "en": {"add": "➕ Add material", "batch": "🍇 Batch upload", "share": "📤 Share course",
            "pdf": "📄 PDF export", "delete": "🗑 Delete", "stats": "📊 Stats", "help": "❓ Help",
            "contact": "💬 Message the creator", "admin": "🛠 Admin panel", "lang": "🌐 Change language",
@@ -187,7 +187,7 @@ T = {
            "shared_saved": "✅ Your material was saved in the shared course \"{course}\".",
            "shared_materials": "🌐 Shared course \"{course}\" materials ({n}):",
            "shared_empty": "The shared course \"{course}\" has no materials yet. Be the first to add one 👇",
-           "shared_from": "👤 {name}", "admin_only": "This section is for the bot admin only 🔒"},
+           "shared_from": "👤 {name}", "admin_only": "This section is for the bot admin only 🔒", "shared_pick": "🌐 Shared course \"{course}\" — {n} materials. Tap the one you need and I'll send just that:", "prev_btn": "⬅️ Previous", "next_btn": "Next ➡️", "page_info": "Page {page} of {pages}"},
 }
 
 
@@ -359,32 +359,69 @@ def send_shared_list(chat_id, user_id):
     send(chat_id, t(user_id, "shared_title"), {"inline_keyboard": keyboard})
 
 
-def send_shared_course(chat_id, user_id, course_id):
+KIND_ICON = {"document": "📄", "photo": "🖼", "voice": "🎙", "video": "🎬", "audio": "🎵", "text": "📝"}
+
+
+def send_shared_course(chat_id, user_id, course_id, page=0):
+    # Menu of materials (10 per page); tapping one sends only that material.
     name = shared_course_name(course_id)
     if name is None:
         send_shared_list(chat_id, user_id)
         return
     with db() as c:
-        items = c.execute("SELECT sender_name, kind, file_id, text, caption FROM shared_materials "
-                          "WHERE course_id=? ORDER BY id", (course_id,)).fetchall()
-    add_btn = {"inline_keyboard": [[{"text": t(user_id, "shared_add_btn"),
-                                     "callback_data": f"pubadd:{course_id}"}]]}
+        items = c.execute("SELECT id, sender_name, kind, text, caption, created_at FROM shared_materials "
+                          "WHERE course_id=? ORDER BY id DESC", (course_id,)).fetchall()
+    add_row = [{"text": t(user_id, "shared_add_btn"), "callback_data": f"pubadd:{course_id}"}]
     if not items:
-        send(chat_id, t(user_id, "shared_empty").format(course=name), add_btn)
+        send(chat_id, t(user_id, "shared_empty").format(course=name), {"inline_keyboard": [add_row]})
         return
-    send(chat_id, t(user_id, "shared_materials").format(course=name, n=len(items)))
-    methods = {"document": "sendDocument", "photo": "sendPhoto", "voice": "sendVoice",
-               "video": "sendVideo", "audio": "sendAudio"}
-    for sender, kind, file_id, text_v, caption in items:
-        header = t(user_id, "shared_from").format(name=sender or "-")
-        if kind == "text":
-            send(chat_id, header)
-            send_text_material(chat_id, text_v)
-        else:
-            params = {"chat_id": chat_id, kind: file_id,
-                      "caption": f"{header}\n{caption}" if caption else header}
-            api(methods[kind], **params)
-    send(chat_id, t(user_id, "done"), add_btn)
+    per_page = 10
+    pages = (len(items) + per_page - 1) // per_page
+    page = max(0, min(page, pages - 1))
+    keyboard = []
+    for mid, sender, kind, text_v, caption, created in items[page * per_page:(page + 1) * per_page]:
+        snippet = " ".join((caption or text_v or "").split())[:24]
+        date = (created or "")[5:10]
+        label = f"{KIND_ICON.get(kind, '📦')} {sender or '-'}"
+        if date:
+            label += f" | {date}"
+        if snippet:
+            label += f" | {snippet}"
+        keyboard.append([{"text": label[:60], "callback_data": f"pubitem:{mid}"}])
+    if pages > 1:
+        nav = []
+        if page > 0:
+            nav.append({"text": t(user_id, "prev_btn"), "callback_data": f"pubpage:{course_id}:{page - 1}"})
+        nav.append({"text": t(user_id, "page_info").format(page=page + 1, pages=pages),
+                    "callback_data": f"pubpage:{course_id}:{page}"})
+        if page < pages - 1:
+            nav.append({"text": t(user_id, "next_btn"), "callback_data": f"pubpage:{course_id}:{page + 1}"})
+        keyboard.append(nav)
+    keyboard.append(add_row)
+    send(chat_id, t(user_id, "shared_pick").format(course=name, n=len(items)),
+         {"inline_keyboard": keyboard})
+
+
+def send_shared_item(chat_id, user_id, item_id):
+    with db() as c:
+        row = c.execute("SELECT course_id, sender_name, kind, file_id, text, caption FROM shared_materials "
+                        "WHERE id=?", (item_id,)).fetchone()
+    if not row:
+        send(chat_id, t(user_id, "shared_none"), menu(user_id))
+        return
+    course_id, sender, kind, file_id, text_v, caption = row
+    header = t(user_id, "shared_from").format(name=sender or "-")
+    if kind == "text":
+        send(chat_id, header)
+        send_text_material(chat_id, text_v)
+    else:
+        methods = {"document": "sendDocument", "photo": "sendPhoto", "voice": "sendVoice",
+                   "video": "sendVideo", "audio": "sendAudio"}
+        params = {"chat_id": chat_id, kind: file_id,
+                  "caption": header + chr(10) + caption if caption else header}
+        api(methods[kind], **params)
+    # Back to the course menu so the user can pick another material.
+    send_shared_course(chat_id, user_id, course_id)
 
 
 def save_shared(user_id, sender_name, course_id, data):
@@ -897,6 +934,11 @@ def handle_callback(cb):
         send_shared_list(chat_id, user_id)
     elif data.startswith("pubc:"):
         send_shared_course(chat_id, user_id, int(data.split(":", 1)[1]))
+    elif data.startswith("pubitem:"):
+        send_shared_item(chat_id, user_id, int(data.split(":", 1)[1]))
+    elif data.startswith("pubpage:"):
+        _, cid, page = data.split(":")
+        send_shared_course(chat_id, user_id, int(cid), int(page))
     elif data.startswith("pubadd:"):
         cid = int(data.split(":", 1)[1])
         name = shared_course_name(cid)
